@@ -1,82 +1,101 @@
 #!/usr/bin/env bash
-# Create the L4 inference fleet (rts-infer-{1..N}), plan Phase 3.
+# Create one year's inference fleet: an instance template and a managed instance group (MIG),
+# both named rts-infer-<year>. Runbook: computing/gpu_operations.md §4.
 #
-# Each VM is a g2-standard-96 (8x L4, us-west1), on-demand, running
-# inference_fleet_startup.sh (pulls rts-infer:v1, launches 8 queue workers).
-# The fleet auto-balances against the 8 A100-master workers via the shared GCS
-# shard-claim queue. Resources are strictly the rts-infer-* instances we own
-# (shared PDG project — never touch anything else).
+# Each VM runs inference_fleet_startup.sh (pulls rts-infer, starts one queue worker per GPU).
+# Workers claim shards from the GCS queue (inference/claim.py), so VMs can come and go:
+#   * Spot by default. A preempted VM is deleted; the MIG creates a replacement, and the
+#     shard it held is reclaimed by another worker once its claim goes stale.
+#   * When every shard is done, scripts/gpu_watcher.py (cron on rts-ops) resizes the MIG to
+#     0. Delete the MIG and template after the year's reconcile.
 #
-# Quota (live 2026-06-26): NVIDIA_L4_GPUS=32 (1 already used elsewhere -> 31
-# schedulable), CPUS=480. 4x g2-standard-96 needs 32 L4 -> the 4th may fail
-# while that 1 L4 is held; default N=3 (24 L4) is safe. Bump to 4 only after the
-# phantom L4 clears or a 32->40 grant. Spot is NOT viable (PREEMPTIBLE_L4=8).
+# No GPU type is assumed: MACHINE, GPUS_PER_VM, N_VMS and ZONES are required. One zone gives
+# a zonal MIG (A100 is sold only in us-west1-b); several give a regional MIG that places VMs
+# in whichever zone has capacity. The interannual `infer` stage calls this with the shape in
+# interannual_inference/config.yaml `fleet:`.
 #
-# Creates VMs ONE AT A TIME and stops on the first failure (plan: validate one
-# VM before the rest; never exceed quota). Re-running skips VMs that already
-# exist. Teardown: `gcloud compute instances stop rts-infer-*` (stop, NOT delete
-# — keep for re-runs/products; the auto-stop watchdog does this at completion).
+# Re-running is safe: an existing template is kept (templates are immutable), and an existing
+# MIG is resized to N_VMS.
 #
 # Usage:
-#   N_VMS=3 RUN_BASE=gs://rts-arctic-usw1/inference/2025q3_south \
-#   QUAD_INDEX=gs://.../quad_index_2025q3.csv \
-#   S2_INDEX=gs://.../s2_index_2025_south.csv \
+#   YEAR=2019 RUN_BASE=gs://rts-arctic-us/inference/2019q3_south \
+#   QUAD_INDEX=gs://.../quad_index_2019q3.csv S2_INDEX=gs://.../s2_index_2019_south.csv \
+#   MACHINE=a2-highgpu-1g GPUS_PER_VM=1 N_VMS=8 ZONES=us-west1-b \
 #   bash computing/create_inference_fleet.sh
+#
+#   NAME=rts-infer-pilot-l4 ...  — a scratch fleet (pilot). The watcher ignores any name that
+#   is not rts-infer-<year>, so delete a pilot fleet by hand.
 set -euo pipefail
 
 PROJECT="${PROJECT:-abruptthawmapping}"
-ZONE="${ZONE:-us-west1-a}"
-MACHINE="${MACHINE:-g2-standard-96}"          # 8x L4 inherent to the machine type
-GPUS_PER_VM="${GPUS_PER_VM:-8}"
-N_VMS="${N_VMS:-3}"                            # safe default given the 31 schedulable L4
+REGION="${REGION:-us-west1}"
+: "${YEAR:?set YEAR=2019}"
+: "${RUN_BASE:?set RUN_BASE=gs://.../inference/<year>q3_south}"
+: "${QUAD_INDEX:?set QUAD_INDEX=gs://.../quad_index_<year>q3.csv}"
+: "${S2_INDEX:?set S2_INDEX=gs://.../s2_index_<year>_south.csv}"
+: "${MACHINE:?set MACHINE (decided at the 2019 launch — gpu_operations.md §5)}"
+: "${GPUS_PER_VM:?set GPUS_PER_VM to the GPUs MACHINE carries}"
+: "${N_VMS:?set N_VMS}"
+: "${ZONES:?set ZONES, e.g. us-west1-b or us-west1-a,us-west1-b,us-west1-c}"
+NAME="${NAME:-rts-infer-$YEAR}"
+SPOT="${SPOT:-1}"
 IMAGE="${IMAGE:-us-west1-docker.pkg.dev/abruptthawmapping/rts/rts-infer:v1}"
 DL_WORKERS="${DL_WORKERS:-8}"                  # DataLoader workers per GPU worker
-# DLVM image with NVIDIA drivers + Docker + nvidia-container-toolkit preinstalled.
-# (common-cu123 was retired by Google — family verified live 2026-07-05 audit.)
+# DLVM image with the NVIDIA driver; the startup script adds Docker if it is missing.
 IMAGE_FAMILY="${IMAGE_FAMILY:-common-cu129-ubuntu-2204-nvidia-580}"
 IMAGE_PROJECT="${IMAGE_PROJECT:-deeplearning-platform-release}"
 BOOT_DISK_GB="${BOOT_DISK_GB:-200}"
-SA="${SA:-}"                                   # optional explicit service account
-
-# Required run parameters (no defaults — fail loudly if unset).
-: "${RUN_BASE:?set RUN_BASE=gs://.../inference/2025q3_south}"
-: "${QUAD_INDEX:?set QUAD_INDEX=gs://.../quad_index_2025q3.csv}"
-: "${S2_INDEX:?set S2_INDEX=gs://.../s2_index_2025_south.csv}"
+BOOT_DISK_TYPE="${BOOT_DISK_TYPE:-pd-balanced}"   # hyperdisk-balanced for G4
 PACKAGES="${PACKAGES:-$RUN_BASE/packages/seed42,$RUN_BASE/packages/seed43,$RUN_BASE/packages/seed44}"
 
 STARTUP="$(dirname "$0")/inference_fleet_startup.sh"
 [ -f "$STARTUP" ] || { echo "missing $STARTUP"; exit 1; }
 
-echo "Creating $N_VMS x $MACHINE in $ZONE (image $IMAGE)"
+IFS=',' read -r -a ZONE_LIST <<< "$ZONES"
+echo "Fleet $NAME: $N_VMS x $MACHINE ($GPUS_PER_VM GPU each) in ${ZONES}, spot=$SPOT"
 echo "  run base: $RUN_BASE"
 echo "  packages: $PACKAGES"
 
-# Always request cloud-platform scopes: without them the VM gets the legacy
-# default devstorage.read_only scope and every GCS write 403s regardless of
-# IAM (found live, 2026-07-05 audit). IAM stays the real access control.
-sa_args=(--scopes cloud-platform)
-[ -n "$SA" ] && sa_args=(--service-account "$SA" --scopes cloud-platform)
+# Always cloud-platform scopes: without them the VM gets the legacy read-only storage scope
+# and every GCS write 403s regardless of IAM (found live, 2026-07-05 audit).
+provisioning=()
+[ "$SPOT" = 1 ] && provisioning=(--provisioning-model SPOT --instance-termination-action DELETE)
 
-for i in $(seq 1 "$N_VMS"); do
-  name="rts-infer-$i"
-  if gcloud compute instances describe "$name" --zone "$ZONE" --project "$PROJECT" >/dev/null 2>&1; then
-    echo "  $name already exists — skipping"
-    continue
-  fi
-  echo "=== creating $name ==="
-  gcloud compute instances create "$name" \
-    --project "$PROJECT" --zone "$ZONE" \
+if gcloud compute instance-templates describe "$NAME" --project "$PROJECT" >/dev/null 2>&1; then
+  echo "  template $NAME exists — keeping it (templates are immutable; delete it to change the shape)"
+else
+  gcloud compute instance-templates create "$NAME" \
+    --project "$PROJECT" \
     --machine-type "$MACHINE" \
     --maintenance-policy TERMINATE \
+    "${provisioning[@]}" \
     --image-family "$IMAGE_FAMILY" --image-project "$IMAGE_PROJECT" \
-    --boot-disk-size "${BOOT_DISK_GB}GB" --boot-disk-type pd-balanced \
-    --labels "owner=rts,purpose=inference,fleet=rts-infer" \
+    --boot-disk-size "${BOOT_DISK_GB}GB" --boot-disk-type "$BOOT_DISK_TYPE" \
+    --no-address --scopes cloud-platform \
+    --labels "owner=rts,role=infer,job=$YEAR" \
     --metadata "^|^install-nvidia-driver=True|docker-image=$IMAGE|run-base=$RUN_BASE|quad-index=$QUAD_INDEX|s2-index=$S2_INDEX|packages=$PACKAGES|gpus-per-vm=$GPUS_PER_VM|dataloader-workers=$DL_WORKERS" \
-    --metadata-from-file "startup-script=$STARTUP" \
-    "${sa_args[@]}" \
-    || { echo "FAILED to create $name (quota/capacity?). Stopping — fix before continuing."; exit 1; }
-  echo "  $name created"
-done
+    --metadata-from-file "startup-script=$STARTUP"
+fi
 
-echo "Done. Watch with scripts/inference_progress.py --base $RUN_BASE --watch 60"
-echo "Per-VM logs: gcloud compute ssh rts-infer-N --zone $ZONE --command 'docker ps; docker logs rts-worker-0'"
+if [ "${#ZONE_LIST[@]}" -eq 1 ]; then
+  where=(--zone "${ZONE_LIST[0]}")
+  create_where=("${where[@]}")
+else
+  where=(--region "$REGION")
+  create_where=("${where[@]}" --zones "$ZONES"
+                --target-distribution-shape ANY --instance-redistribution-type NONE)
+fi
+
+if gcloud compute instance-groups managed describe "$NAME" "${where[@]}" \
+     --project "$PROJECT" >/dev/null 2>&1; then
+  gcloud compute instance-groups managed resize "$NAME" "${where[@]}" \
+    --project "$PROJECT" --size "$N_VMS"
+  echo "  MIG $NAME existed — resized to $N_VMS"
+else
+  gcloud compute instance-groups managed create "$NAME" "${create_where[@]}" \
+    --project "$PROJECT" --template "$NAME" --size "$N_VMS"
+  echo "  MIG $NAME created with $N_VMS VMs"
+fi
+
+echo "Watch: python scripts/inference_progress.py --base $RUN_BASE --watch 60"
+echo "Fleet: python scripts/gpu_watcher.py --status"

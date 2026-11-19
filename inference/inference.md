@@ -34,6 +34,11 @@ The data and model operation in inference should exactly match those in training
 
 ### 2.1 Compute Environment
 
+> **2019–2024 (from 2026-11):** each year runs on its own Spot fleet `rts-infer-<year>` in
+> us-west1, created by the interannual `infer` stage; the GPU type is chosen at the 2019 launch.
+> How: `computing/gpu_operations.md` §4–§5. The rest of this section records the 2025 South run on
+> the PDG master, which no longer exists.
+
 **Region + throughput — SSoT is `computing/infrastructure.md` §4 (corrected 2026-07-07).** Inference runs
 on the secured **us-central1 A100 master (`a100-8x-train`) reading directly from the us-west1 buckets** —
 no data staging. The *first* bottleneck was the **output write** (sync per-tile COG write + a new

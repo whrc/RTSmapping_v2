@@ -21,6 +21,10 @@ inventory.
 | **`ARCHITECTURE`** | Office PC (Windows) | Woodwell office | **Control node** — code editing, `gcloud compute` lifecycle, VSCode Remote-SSH origin. Never runs unattended work. | **active — configured 2026-08-27** |
 | `rts-ops` | `e2-standard-2`, no external IP (IAP) | `abruptthawmapping` / us-west1-a | Unattended loops: Planet acquisition, cron alerters. Shared with Heidi. | **active — created 2026-08-27**; fully provisioned 2026-08-28 — checkout, Docker, both venvs, ADC, Slack webhook, acquisition alert cron ([pdg_migration.md §5b](pdg_migration.md)) |
 | `rts-review` | `e2-small`, static IP **34.83.225.204**, `:80` public | `abruptthawmapping` / us-west1-a | Polygon-rating app for the review campaign | **active — deployed 2026-08-28**; reviewers not yet cut over |
+| `rts-train` | `g4-standard-48` (1× RTX PRO 6000), resized to `-192` (4 GPUs) for seed waves; Spot; 500 GB disk kept | `abruptthawmapping` / us-west1-b | Training waves via `computing/train_wave.sh` ([gpu_operations.md](gpu_operations.md) §3) | **planned** — created when the G4 stack starts; stopped between waves |
+| `rts-cpu` | `n2-highmem-32` (256 GB), on-demand, disk kept | `abruptthawmapping` / us-west1-b | Heavy CPU jobs: `tile_grid`, `shard`, merge, vectorize, image builds, imagery rewrites ([gpu_operations.md](gpu_operations.md) §6) | **planned** — created for 2019's `tile_grid`; stopped between jobs |
+| `rts-infer-<year>` | MIG + template; GPU type chosen at the 2019 launch; Spot | `abruptthawmapping` / us-west1 | One year's inference fleet via `computing/create_inference_fleet.sh` ([gpu_operations.md](gpu_operations.md) §4) | **class, none exists** — one per year, deleted after its reconcile |
+| ~~`rts-chips`~~ | `n2-standard-32` | `abruptthawmapping` / us-west1 | Rebuilt the review chip archive (`post-inference/review_campaign.md` §4.1) | created and deleted 2026-09-24 |
 | ~~`a100-8x-train`~~ | `a2-ultragpu-8g`, 8× A100-80GB | PDG / us-central1-a | Training, pan-Arctic inference, and — by accretion — every other running process | **retiring 2026-08-31** — all PDG access closes then, a week before the funding cliff; idle since 2026-08-28 (S2 export abandoned, Planet loop stopped) |
 | ~~`rts-review-vm`~~ | `e2-small`, `8.229.247.193` | PDG / us-west1-a | Rating app, superseded by `rts-review` | **retiring 2026-08-31** — blocked until reviewers are told the new URL |
 | ~~`ml-training-vm`~~ | single A100-40GB | PDG / us-west1-b | Production training before the 8×A100 landed | deleted 2026-06-24 |
@@ -55,6 +59,7 @@ Setup: [control_node.md](control_node.md).
 | What machines exist? What is each for? | **this file** |
 | Which project, bucket, region? What is the quota? | [infrastructure.md](infrastructure.md) |
 | How do I drive it all from my office PC? | [control_node.md](control_node.md) |
+| How do I run training, an inference fleet, or a CPU job — and what stops them? | [gpu_operations.md](gpu_operations.md) |
 | How do I build and run the containers? | [docker_training.md](docker_training.md) |
 | Where does artifact X live? | [artifact_inventory.md](artifact_inventory.md) |
 | Day-to-day on a VM — env, file transfer | [vm_instruction.md](vm_instruction.md) |

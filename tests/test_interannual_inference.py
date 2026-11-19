@@ -296,6 +296,42 @@ def test_ee_project_guard_names_the_real_options(cfg):
     assert "pdg-wg-" in msg
 
 
+def test_infer_refuses_until_a_gpu_type_is_chosen(cfg):
+    """The fleet shape is decided at the 2019 launch; until then nothing may be created."""
+    with pytest.raises(ValueError, match="fleet"):
+        S._infer_cmd(2019, cfg)
+    cfg["fleet"] = {"machine": "a2-highgpu-1g", "gpus_per_vm": 1, "n_vms": 8}
+    with pytest.raises(ValueError, match="zones"):
+        S._infer_cmd(2019, cfg)
+
+
+def test_infer_creates_that_years_fleet(cfg):
+    """The launcher gets the year's own run base and indexes, and the configured shape."""
+    cfg["fleet"] = {"machine": "a2-highgpu-1g", "gpus_per_vm": 1, "n_vms": 8,
+                    "zones": ["us-west1-b"]}
+    argv = S._infer_cmd(2019, cfg)
+    assert argv[0] == "env" and argv[-2] == "bash"
+    assert Path(argv[-1]).name == "create_inference_fleet.sh"
+    env = dict(a.split("=", 1) for a in argv[1:-2])
+    base = "gs://test-bucket/inference/2019q3_south"
+    assert env["YEAR"] == "2019" and env["RUN_BASE"] == base
+    assert env["QUAD_INDEX"] == f"{base}/quad_index_2019q3.csv"
+    assert env["S2_INDEX"] == f"{base}/s2_index_2019_south.csv"
+    assert env["PACKAGES"].split(",") == [f"gs://test-bucket/packages/seed{s}" for s in (42, 43, 44)]
+    assert (env["MACHINE"], env["GPUS_PER_VM"], env["N_VMS"]) == ("a2-highgpu-1g", "1", "8")
+    assert env["ZONES"] == "us-west1-b"
+    assert env["SPOT"] == "1", "Spot unless the config says otherwise"
+    assert env["PROJECT"] == "gcs-billing-proj"
+
+
+def test_infer_can_run_on_demand_and_across_zones(cfg):
+    cfg["fleet"] = {"machine": "g2-standard-12", "gpus_per_vm": 1, "n_vms": 32,
+                    "zones": ["us-west1-a", "us-west1-b", "us-west1-c"], "spot": False}
+    argv = S._infer_cmd(2019, cfg)
+    assert "SPOT=0" in argv
+    assert "ZONES=us-west1-a,us-west1-b,us-west1-c" in argv
+
+
 def test_docker_wrapper_sets_the_gcs_billing_project(cfg):
     """Omitting it fails with 'Project was not passed and could not be determined'."""
     argv = S.docker("img", ["x.py"], cfg)
