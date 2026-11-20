@@ -24,6 +24,8 @@ Configuration is entirely environment (Cloud Run env vars / Space secrets):
     REVIEW_PREFIX       campaign state prefix, e.g. inference/2025q3_south/review
     REVIEW_CROP_PREFIX  crop archive prefix, e.g. .../internal/review_crops
     REVIEW_MANIFEST     gs:// URI of manifest.parquet
+    REVIEW_VERDICTS     optional; the campaign's verdict vocabulary, comma-separated
+                        and in button order (default rts,false,unsure — the census)
     IAP_AUDIENCE        optional; the IAP JWT audience to require
     REVIEW_BILLING_PROJECT  required while the bucket is Requester Pays (enabled
                         2026-10-28): the project billed for every read/write.
@@ -52,7 +54,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from review.store import STALE_AFTER_S, ReviewStore
+from review.store import STALE_AFTER_S, VERDICTS, ReviewStore
 
 logger = logging.getLogger(__name__)
 
@@ -157,10 +159,12 @@ async def _lifespan(_: FastAPI):
     logging.basicConfig(level=logging.INFO)
     _bucket = _connect()
     manifest = _read_manifest(os.environ["REVIEW_MANIFEST"])
+    vocabulary = os.environ.get("REVIEW_VERDICTS")
+    verdicts = tuple(v.strip() for v in vocabulary.split(",")) if vocabulary else VERDICTS
     _store = ReviewStore(_bucket, manifest, os.environ["REVIEW_PREFIX"],
-                         os.environ["REVIEW_CROP_PREFIX"])
-    logger.info("campaign loaded: %d items in %d batches",
-                len(manifest), len(_store.batch_ids))
+                         os.environ["REVIEW_CROP_PREFIX"], verdicts)
+    logger.info("campaign loaded: %d items in %d batches, verdicts %s",
+                len(manifest), len(_store.batch_ids), ",".join(verdicts))
     _check_claim_permissions(_store)
     yield
 
@@ -259,6 +263,12 @@ class Claim(BaseModel):
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC / "rater.html")
+
+
+@app.get("/api/config")
+def config() -> dict:
+    """The campaign's verdict vocabulary, in button order; the rater builds its buttons from it."""
+    return {"verdicts": list(_store.verdicts)}
 
 
 @app.get("/api/me")

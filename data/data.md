@@ -52,6 +52,8 @@ Sentinel-2 is also exported as standalone **RGB(+NIR) imagery** for a separate p
 ### 2.1 Source Dataset
 - **ARTS** (Arctic RTS compilation dataset) provides initial polygon locations
 - Polygons were manually refined on 2024 PlanetScope imagery
+- From D4.0 on, each year's review census adds mined tiles in delta roots — rules in
+  `data/mining.md`
 
 | Category | Count | Notes |
 |----------|-------|-------|
@@ -347,7 +349,9 @@ If the available regions cannot satisfy constraints 1–2, the project needs mor
 ### 7.1 Sources
 
 1. **ARTS confirmed negatives**: Known non-RTS locations
-2. **Hard negatives**: False positive locations from Lingcao Huang's model (could be a source, but no plan for implement now)
+2. **Hard negatives**: the review census's verified false positives, mined automatically from D4.0
+   on (`data/mining.md`); provenance columns (`track = hard_negative`, `year`, `seed_max_prob`)
+   tell them apart without a new class
 
 Both are stored with `TrainClass = Negative` in `metadata.csv`. No separate class distinction is needed in code — treated identically during sampling.
 

@@ -31,7 +31,7 @@ import yaml
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
 
-STATUSES = {"deployed", "current", "superseded", "rejected"}
+STATUSES = {"deployed", "current", "candidate", "superseded", "rejected"}
 VERDICTS = {"no-improvement", "negative"}
 ID_FORMAT = {"data": re.compile(r"D\d+\.\d+"), "models": re.compile(r"M\d+\.\d+")}
 # Any D/M id as written in prose or code (not part of a longer word or number).

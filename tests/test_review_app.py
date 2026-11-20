@@ -40,9 +40,14 @@ IAP_EMAIL = "ada@woodwellclimate.org"
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, request):
     manifest = tmp_path / "manifest.parquet"
     _manifest().to_parquet(manifest, index=False)
+    # A test may pass a campaign vocabulary through indirect parametrisation.
+    if getattr(request, "param", None):
+        monkeypatch.setenv("REVIEW_VERDICTS", request.param)
+    else:
+        monkeypatch.delenv("REVIEW_VERDICTS", raising=False)
     monkeypatch.setenv("REVIEW_BUCKET", "fake")
     monkeypatch.setenv("REVIEW_PREFIX", "campaign/review")
     monkeypatch.setenv("REVIEW_CROP_PREFIX", "campaign/crops")
@@ -202,12 +207,31 @@ def test_progress_tracks_submissions(client):
     assert p["headline_max_prob"] == pytest.approx(1.0)
 
 
+def test_config_reports_the_census_vocabulary_by_default(client):
+    assert client.get("/api/config").json() == {"verdicts": ["rts", "false", "unsure"]}
+
+
+@pytest.mark.parametrize("client", ["asis,adjust,drop"], indirect=True)
+def test_a_campaign_vocabulary_comes_from_the_environment(client):
+    """A second campaign on the same VM (data/mining.md §8) runs with its own buttons."""
+    assert client.get("/api/config").json() == {"verdicts": ["asis", "adjust", "drop"]}
+    claimed = client.get("/api/next", params={"reviewer": "ann"}).json()
+    ids = [str(i["rts_id"]) for i in claimed["items"]]
+    bad = client.post("/api/batch", json={"reviewer": "ann", "batch_id": claimed["batch_id"],
+                                          "verdicts": {i: "rts" for i in ids}})
+    assert bad.status_code == 400
+    ok = client.post("/api/batch", json={"reviewer": "ann", "batch_id": claimed["batch_id"],
+                                         "verdicts": {i: "adjust" for i in ids}})
+    assert ok.json() == {"written": True}
+
+
 def test_index_serves_the_rater(client):
     r = client.get("/")
     assert r.status_code == 200
     assert "RTS review campaign" in r.text
     assert 'id="coord"' in r.text  # printed centroid under the crops
     assert 'id="copy"' in r.text   # and its copy button
+    assert "/api/config" in r.text  # buttons come from the campaign's vocabulary
 
 
 # --- reviewer identity ----------------------------------------------------

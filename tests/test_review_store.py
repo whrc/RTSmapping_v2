@@ -137,6 +137,21 @@ def test_submit_rejects_an_unknown_verdict(store):
         store.submit("ann", "b00000", payload)
 
 
+def test_the_default_vocabulary_is_the_census_one(store):
+    assert store.verdicts == ("rts", "false", "unsure")
+
+
+def test_a_campaign_can_set_its_own_vocabulary():
+    """data/mining.md §8: the categorisation campaign rates asis / adjust / drop."""
+    s = ReviewStore(_FakeBucket(), _manifest(), "campaign/review", "campaign/crops",
+                    verdicts=("asis", "adjust", "drop"))
+    first = [i["rts_id"] for i in s.batch_items("b00000")]
+    assert s.submit("ann", "b00000", {i: "asis" for i in first})
+    second = [i["rts_id"] for i in s.batch_items("b00001")]
+    with pytest.raises(ValueError, match="invalid verdicts"):
+        s.submit("ann", "b00001", {i: "rts" for i in second})
+
+
 def test_submit_rejects_an_unknown_batch(store):
     with pytest.raises(ValueError, match="unknown batch"):
         store.submit("ann", "b99999", {})

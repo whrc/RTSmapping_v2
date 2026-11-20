@@ -69,6 +69,17 @@ checkout):
   mid-run on every fleet shape except a tuned 8×A100.
 
 ### Now
+**Review mining (branch `review-mining`, 2026-11-20; the branch ends when the D4.0 delta root is staged).** Spec `data/mining.md`; D4.0 registered as
+`candidate`. Built and tested: `data/mining.py`, `scripts/mine_select.py`, `scripts/mine_stage.py`,
+per-campaign review vocabulary, `build_review_manifest.py --order-col/--append`, a second app on
+:8080 in `deploy_review_vm.sh`, `data.train_only_roots`. Selection run on the live census (150
+batches, parity with the VM exact): 9,852 positive and 9,079 hard-negative windows, 12,267 TPs to
+categorise; 3 hard negatives smoke-staged from real 2025 imagery. Cross check against D1.0's labels
+and ignore regions: 1,691 census rts confirm known slumps; 20 census false sit on one (listed, no
+window). Plan `mining/D4.0/plan/2026-11-20/` and the 62-batch categorisation manifest are in the
+bucket; the :8080 campaign deployed 2026-11-20. Next: the pilot (categorise ~100 TPs, stage with
+`--limit`, `check_data.py`).
+
 **Compute after PDG — plan adopted 2026-11-19.** Runbook `computing/gpu_operations.md`; prices,
 quota and the cost model `computing/infrastructure.md` §3a/§5. Decisions (2026-11-18): no fixed
 budget cap, but minimise cost per result and pay a little where it simplifies; training on G4

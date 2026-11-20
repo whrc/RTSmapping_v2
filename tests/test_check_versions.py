@@ -77,6 +77,12 @@ def test_integrity_rejects(tmp_path, fn, needle):
     assert any(needle in p for p in problems), problems
 
 
+def test_candidate_status_is_allowed(tmp_path):
+    """A staged dataset under evaluation is `candidate`; it does not count as `current`."""
+    reg = mutated(lambda r: r["data"].append({"id": "D4.0", "status": "candidate", "parent": "D1.0"}))
+    assert cv.run(make_repo(tmp_path, reg)) == []
+
+
 def test_doc_pointer_must_exist(tmp_path):
     reg = mutated(lambda r: r["data"][0].update(doc="docs/missing.md"))
     assert any("does not exist" in p for p in cv.run(make_repo(tmp_path, reg)))

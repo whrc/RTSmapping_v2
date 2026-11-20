@@ -521,6 +521,11 @@ Re-scoring the census through `score_qc_ratings.py` yields the same tier × size
 produced, with Wilson intervals collapsing to near-zero width. `assign_rts_class` is untouched — the
 verified layer *adds* columns; it does not redefine the model-derived class rule.
 
+**Into training data.** `scripts/mine_select.py` reads the same verdict files with these merge rules
+and turns them into training tiles; before selecting anything it checks that every item of every
+batch with a verdict file has one coverage verdict, so its census equals `/api/progress`
+`items_done`. Rules: `data/mining.md`.
+
 ## 9. Progress reporting
 
 `GET /api/progress` and the merge report both state:
@@ -632,6 +637,16 @@ then `docker run`.
 The Cloud Run service stays deployed and IAP-fronted but unreachable. Both hosts read the same GCS
 state, so if the two bindings ever land, switching is just telling reviewers a different URL —
 claims, verdicts and progress carry over untouched.
+
+**A second campaign on the same VM.** The verdict vocabulary is a per-campaign setting:
+`REVIEW_VERDICTS` (comma-separated, in button order; default `rts,false,unsure`, the census) — the
+store validates against it and the rater builds its buttons and number keys from `/api/config`.
+`MINING_PREFIX=… scripts/deploy_review_vm.sh` adds a container `rts-mining` on port 8080 beside the
+census on 80: same image and crops, its own state prefix and manifest, vocabulary
+`asis,adjust,drop` (the mining categorisation campaign, `data/mining.md` §8). Its manifest grows
+with `build_review_manifest.py --append`; the app reads the manifest at start, so restart the
+container after an append (`docker restart rts-mining` on the VM). A redeploy resets the VM and
+pauses both campaigns for ~2 minutes.
 
 ### 10.4 What this project's operators may grant
 

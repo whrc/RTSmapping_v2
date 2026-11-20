@@ -1,5 +1,8 @@
 # Future work — Mining new training tiles from 2025 predictions
 
+> **Superseded (2026-11-20) by `data/mining.md`**, the spec SSoT for mining review verdicts into
+> training data. Kept for history; do not implement from this file.
+
 **Status:** planned / not started. This is a design + TODO spec to pick up later; no code exists yet.
 **Owner:** TBD (team of 2–3 raters + 1 implementer).
 **Last updated:** 2026-07-22.

@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Semantic segmentation of Retrogressive Thaw Slumps (RTS) in Arctic satellite imagery for pan-arctic mapping (60–74°N). Trains on 2024 PlanetScope basemap imagery. The 2025 map is delivered; the **frozen** deployed model is now being run over **2019–2024** as well, to turn that single epoch into an interannual series — see `interannual_inference/`.
+Semantic segmentation of Retrogressive Thaw Slumps (RTS) in Arctic satellite imagery for pan-arctic mapping (60–74°N). Trains on 2024 PlanetScope basemap imagery. The 2025 map is delivered; the deployed model is now being run over **2019–2024** as well, to turn that single epoch into an interannual series — see `interannual_inference/`. Each year is also a turn of a feedback loop: its review census is mined into training data (`data/mining.md`), so a later year may be inferred by a better model; `versions.yaml` records which model ran each epoch.
 
 This is a **solo research project**. Prioritise simplicity, maintainability, and reproducibility. Do not over-engineer with unnecessary abstractions, factory patterns, or deep class hierarchies. Flat is better than nested. A solo researcher needs to read and debug this code quickly.
 
@@ -57,6 +57,7 @@ Every component has a detailed markdown spec. **Always read the relevant spec be
 | Docker setup | `computing/docker_training.md` |
 | VM provisioning | `computing/vm_instruction.md` |
 | Multi-year run: stages, gates, state, alerts | `interannual_inference/README.md` |
+| Mining review verdicts into training data | `data/mining.md` |
 | Planet basemap acquisition (Heidi's side) | `planetscope-download/README.md` |
 | Progress Log | `current_working_status.md` |
 

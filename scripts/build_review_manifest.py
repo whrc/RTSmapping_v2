@@ -12,12 +12,20 @@ coverage accounting, and give the merge step its inter-rater agreement sample.
 
 Deterministic: same inventory in, byte-identical manifest out.
 
+Other queues reuse it (data/mining.md §8, §10): `--order-col rank --ascending` cuts
+batches in a ranked order instead of by probability, and `--append` grows an
+existing manifest in place — every existing row is kept as it is and the new
+items become new batches after the last one, so done batches, claims and verdicts
+stay valid.
+
 Spec: `post-inference/review_campaign.md` §3, §5.
 
 Usage:
     python scripts/build_review_manifest.py \
         --attributes /outputs/.../south_rts_attributes.parquet \
         --out /outputs/.../manifest.parquet [--batch-size 200]
+    python scripts/build_review_manifest.py --attributes queue.parquet
+        --out manifest.parquet --order-col rank --ascending --append
 """
 
 from __future__ import annotations
@@ -50,26 +58,42 @@ def _batch_id(i: int) -> str:
 
 
 def build_manifest(attributes: str, batch_size: int = 200,
-                   n_replicates: int = 300) -> pd.DataFrame:
+                   n_replicates: int = 300, order_col: str = "max_prob",
+                   ascending: bool = False,
+                   existing: pd.DataFrame | None = None) -> pd.DataFrame:
     """Order, batch, inject replicates, and shuffle within batches.
 
     Args:
-        attributes: path to `south_rts_attributes.parquet`.
+        attributes: path to a parquet with `rts_id`, the context columns and
+            `order_col` (`south_rts_attributes.parquet` for the census).
         batch_size: polygons per batch (coverage rows only; injected rows ride
             on top, so a batch may hold slightly more items).
-        n_replicates: how many items to re-serve to a second reviewer.
+        n_replicates: how many of the new items to re-serve to a second reviewer.
+        order_col: the column batches are cut by.
+        ascending: cut in ascending `order_col` order (default descending).
+        existing: a manifest to append to. Its rows are returned unchanged and
+            first; only items it does not already cover are added.
 
     Returns:
         The manifest, one row per queue item, sorted by (batch_id, seq).
     """
-    df = pd.read_parquet(attributes, columns=["rts_id"] + CONTEXT_COLS)
+    cols = ["rts_id"] + CONTEXT_COLS + ([order_col] if order_col not in CONTEXT_COLS else [])
+    df = pd.read_parquet(attributes, columns=cols)
     if df["rts_id"].duplicated().any():
         raise ValueError("duplicate rts_id in the attribute table")
+    start = 0
+    if existing is not None:
+        df = df[~df["rts_id"].isin(existing.loc[~existing["injected"], "rts_id"])]
+        start = int(existing["batch_id"].str[1:].astype(int).max()) + 1
+        if df.empty:
+            logger.info("nothing new to append")
+            return existing
+    n_new = len(df)
 
-    # max_prob descending; rts_id ascending breaks ties so the order is total.
-    df = df.sort_values(["max_prob", "rts_id"], ascending=[False, True],
+    # rts_id ascending breaks ties so the order is total.
+    df = df.sort_values([order_col, "rts_id"], ascending=[ascending, True],
                         ignore_index=True)
-    df["batch_id"] = [_batch_id(i // batch_size) for i in range(len(df))]
+    df["batch_id"] = [_batch_id(start + i // batch_size) for i in range(len(df))]
     df["injected"] = False
     n_batches = (len(df) + batch_size - 1) // batch_size
 
@@ -110,11 +134,13 @@ def build_manifest(attributes: str, batch_size: int = 200,
     df = df.sort_values(["batch_id", "seq"], ignore_index=True)
 
     coverage = df.loc[~df["injected"], "rts_id"]
-    if coverage.duplicated().any() or len(coverage) != len(
-            pd.read_parquet(attributes, columns=["rts_id"])):
+    if coverage.duplicated().any() or len(coverage) != n_new:
         raise ValueError("coverage invariant broken: every rts_id must appear "
                          "exactly once with injected=False")
-    return df[["rts_id", "batch_id", "seq", "injected"] + CONTEXT_COLS]
+    df = df[["rts_id", "batch_id", "seq", "injected"] + CONTEXT_COLS]
+    if existing is None:
+        return df
+    return pd.concat([existing, df], ignore_index=True)
 
 
 def main() -> int:
@@ -123,10 +149,18 @@ def main() -> int:
     p.add_argument("--out", required=True)
     p.add_argument("--batch-size", type=int, default=200)
     p.add_argument("--n-replicates", type=int, default=300)
+    p.add_argument("--order-col", default="max_prob",
+                   help="column batches are cut by (default max_prob)")
+    p.add_argument("--ascending", action="store_true",
+                   help="cut in ascending --order-col order (default descending)")
+    p.add_argument("--append", action="store_true",
+                   help="grow the manifest already at --out; its rows are kept unchanged")
     args = p.parse_args()
     setup_logging()
 
-    man = build_manifest(args.attributes, args.batch_size, args.n_replicates)
+    existing = pd.read_parquet(args.out) if args.append else None
+    man = build_manifest(args.attributes, args.batch_size, args.n_replicates,
+                         args.order_col, args.ascending, existing)
     man.to_parquet(args.out, index=False)
 
     n_cov = int((~man["injected"]).sum())

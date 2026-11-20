@@ -19,7 +19,16 @@
 #
 # Idempotent: re-running rebuilds, re-uploads and recreates the container.
 #
+# A second campaign can run beside the census on the same VM: set MINING_PREFIX
+# and the startup script also runs `rts-mining` on port 8080 — same image, same
+# crops, its own state prefix and manifest, verdicts asis/adjust/drop
+# (data/mining.md §8). The app keeps all state in GCS and an e2-small serves one
+# ~30 KB crop at a time, so nothing calls for a second VM. A redeploy resets the
+# VM: both campaigns pause for ~2 minutes; unsent verdicts wait in each
+# reviewer's browser.
+#
 # Usage: scripts/deploy_review_vm.sh
+#        MINING_PREFIX=inference/2025q3_south/mining/D4.0/categorise scripts/deploy_review_vm.sh
 set -euo pipefail
 
 PROJECT="${REVIEW_PROJECT:-abruptthawmapping}"
@@ -32,6 +41,9 @@ PREFIX="${REVIEW_PREFIX:-inference/2025q3_south/review}"
 CROPS="${REVIEW_CROP_PREFIX:-inference/2025q3_south/internal/review_crops}"
 MANIFEST="${REVIEW_MANIFEST:-gs://$BUCKET/$PREFIX/manifest.parquet}"
 IMAGE="rts-review:vm"
+MINING_PREFIX="${MINING_PREFIX:-}"            # empty = census only
+MINING_MANIFEST="${MINING_MANIFEST:-gs://$BUCKET/$MINING_PREFIX/manifest.parquet}"
+MINING_VERDICTS="${MINING_VERDICTS:-asis,adjust,drop}"
 TARBALL="inference/2025q3_south/internal/deploy/rts-review.tar.gz"
 SA="rts-review-app@$PROJECT.iam.gserviceaccount.com"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -64,6 +76,16 @@ gcloud compute firewall-rules describe "rts-review-allow-http" --project "$PROJE
       --network default --direction INGRESS --action allow --rules tcp:80 \
       --source-ranges 0.0.0.0/0 --target-tags "$TAG" \
       --description "Open HTTP for the RTS review campaign app (no auth, by design)"
+
+if [ -n "$MINING_PREFIX" ]; then
+  echo "== firewall: open $TAG:8080 for the second campaign =="
+  gcloud compute firewall-rules describe "rts-review-allow-8080" --project "$PROJECT" \
+      >/dev/null 2>&1 || \
+    gcloud compute firewall-rules create "rts-review-allow-8080" --project "$PROJECT" \
+        --network default --direction INGRESS --action allow --rules tcp:8080 \
+        --source-ranges 0.0.0.0/0 --target-tags "$TAG" \
+        --description "Open HTTP for the second review campaign app (no auth, by design)"
+fi
 
 echo "== static IP =="
 gcloud compute addresses describe "$VM-ip" --project "$PROJECT" --region "$REGION" \
@@ -99,6 +121,20 @@ docker run -d --restart always --name rts-review -p 80:8080 \
   -e REVIEW_MANIFEST=$MANIFEST \
   $IMAGE
 EOF
+if [ -n "$MINING_PREFIX" ]; then
+  cat >> "$STARTUP" <<EOF
+docker rm -f rts-mining >/dev/null 2>&1 || true
+docker run -d --restart always --name rts-mining -p 8080:8080 \
+  -e PORT=8080 \
+  -e REVIEW_BUCKET=$BUCKET \
+  -e REVIEW_BILLING_PROJECT=$PROJECT \
+  -e REVIEW_PREFIX=$MINING_PREFIX \
+  -e REVIEW_CROP_PREFIX=$CROPS \
+  -e REVIEW_MANIFEST=$MINING_MANIFEST \
+  -e REVIEW_VERDICTS=$MINING_VERDICTS \
+  $IMAGE
+EOF
+fi
 
 echo "== VM =="
 if gcloud compute instances describe "$VM" --project "$PROJECT" --zone "$ZONE" \
@@ -125,6 +161,15 @@ for _ in $(seq 1 40); do
     echo "Ready: http://$IP/"
     curl -s "http://$IP/api/progress"
     echo
+    if [ -n "$MINING_PREFIX" ]; then
+      for _ in $(seq 1 12); do
+        if curl -sf -m 5 "http://$IP:8080/api/config"; then
+          echo; echo "Second campaign ready: http://$IP:8080/"; exit 0
+        fi
+        sleep 10
+      done
+      echo "Second campaign not serving on :8080 — check the boot log."; exit 1
+    fi
     exit 0
   fi
   sleep 15

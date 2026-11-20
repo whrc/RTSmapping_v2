@@ -1,7 +1,10 @@
 # Interannual inference
 
-Six years of PlanetScope q3 basemaps (2019–2024) run through the **frozen** deployed
-model, to turn the single-epoch 2025 RTS map into an interannual series.
+Six years of PlanetScope q3 basemaps (2019–2024) run through the deployed model, to turn
+the single-epoch 2025 RTS map into an interannual series. Each year is also a turn of a
+feedback loop: its review census is mined into training data (`data/mining.md`), and a later
+year may be inferred by the model that data produced. The series therefore mixes models;
+`versions.yaml` `epochs` records which one ran each year.
 
 That is ~6 years × 12 stages, spread over months, split between two people
 (Heidi holds the Planet key and runs acquisition; we run everything downstream).

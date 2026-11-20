@@ -23,6 +23,9 @@ from inference.claim import ClaimStore
 
 logger = logging.getLogger(__name__)
 
+# The census vocabulary, and the default. A campaign may set its own (the mining
+# categorisation campaign rates asis / adjust / drop: data/mining.md §8); the app
+# reads it from REVIEW_VERDICTS.
 VERDICTS = ("rts", "false", "unsure")
 
 # How long a claimed batch stays claimed, in SECONDS, measured from the last
@@ -52,11 +55,13 @@ class ReviewStore:
         base_prefix: key prefix for campaign state, e.g.
             ``"inference/2025q3_south/review"``.
         crop_prefix: key prefix of the rendered crop archive.
+        verdicts: the campaign's verdict vocabulary, in button order.
     """
 
     def __init__(self, bucket, manifest: pd.DataFrame, base_prefix: str,
-                 crop_prefix: str) -> None:
+                 crop_prefix: str, verdicts: tuple[str, ...] = VERDICTS) -> None:
         self.bucket = bucket
+        self.verdicts = tuple(verdicts)
         self.manifest = manifest
         self.base = base_prefix.strip("/")
         self.crop_prefix = crop_prefix.strip("/")
@@ -128,7 +133,7 @@ class ReviewStore:
             reviewer: who rated them.
             batch_id: the claimed batch.
             verdicts: ``{rts_id: verdict}``; every id must belong to the batch
-                and every verdict must be in :data:`VERDICTS`.
+                and every verdict must be in the campaign's vocabulary.
 
         Returns:
             True if this call wrote the batch, False if it was already done.
@@ -154,7 +159,7 @@ class ReviewStore:
         if incomplete:
             raise ValueError(f"batch {batch_id} is incomplete: "
                              f"{len(incomplete)} of {len(valid)} items unrated")
-        bad = {v for v in verdicts.values() if v not in VERDICTS}
+        bad = {v for v in verdicts.values() if v not in self.verdicts}
         if bad:
             raise ValueError(f"invalid verdicts: {sorted(bad)}")
 

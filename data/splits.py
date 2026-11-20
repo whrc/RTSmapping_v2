@@ -116,6 +116,37 @@ def get_tile_ids(
     return sorted(metadata.loc[mask, "Tile_ID"].tolist())
 
 
+def get_train_tile_ids(
+    metadata: pd.DataFrame,
+    splits: dict[str, list[str]],
+    train_only_roots: list[str] | None = None,
+) -> list[str]:
+    """Train tiles: the region-resolved train split plus every tile of a train-only root.
+
+    A mined root (data/mining.md §9) is train-only: its tiles go to train whatever their
+    RegionName, so mining val and test regions never touches `splits.yaml`. Val and test
+    are still resolved from the primary root alone (scripts/train.py).
+
+    Args:
+        metadata: output of load_metadata_multiroot() — needs `data_root` when
+            `train_only_roots` is given.
+        splits: output of load_splits_yaml().
+        train_only_roots: roots, spelled exactly as in `data.additional_roots`.
+
+    Returns:
+        Sorted Tile_IDs.
+    """
+    ids = set(get_tile_ids("train", metadata, splits))
+    if train_only_roots:
+        roots = set(metadata["data_root"]) if "data_root" in metadata.columns else set()
+        unknown = sorted(set(train_only_roots) - roots)
+        if unknown:
+            raise ValueError(f"train_only_roots not among the data roots: {unknown} "
+                             f"(list them under data.additional_roots too)")
+        ids |= set(metadata.loc[metadata["data_root"].isin(train_only_roots), "Tile_ID"])
+    return sorted(ids)
+
+
 def split_summary(
     metadata: pd.DataFrame, splits: dict[str, list[str]]
 ) -> dict[str, dict[str, int]]:
