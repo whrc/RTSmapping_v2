@@ -7,7 +7,7 @@ on Banks Island, Canada. The files are in a private Google Cloud bucket. The cod
 
 ## Getting the files
 
-Read access is granted to `tcnichol@illinois.edu` and `drshika2@illinois.edu`. Downloads are free
+Read access is granted to `tcnichol@illinois.edu`, `drshika2@illinois.edu` and `lmarini@illinois.edu`. Downloads are free
 for you: no billing account and no billing project are needed. If you need another account added,
 ask Yili.
 

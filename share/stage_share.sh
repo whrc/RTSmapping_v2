@@ -36,8 +36,8 @@ python scripts/generate_tile_grid.py --quad-index "$WORK/out/index/quad_index_ro
   --config configs/deployment.yaml --aoi="$ROI" --output "$WORK/out/index/tiles_roi.csv"
 for d in s2 index reference; do gcloud storage cp -r "$WORK/out/$d" "$DST/"; done
 
-# 5. Read access for the two colleagues only.
-for u in tcnichol@illinois.edu drshika2@illinois.edu; do
+# 5. Read access for the named colleagues only (lmarini added 2026-11-23).
+for u in tcnichol@illinois.edu drshika2@illinois.edu lmarini@illinois.edu; do
   gcloud storage buckets add-iam-policy-binding gs://rts-arctic-share \
     --member="user:$u" --role=roles/storage.objectViewer
 done
