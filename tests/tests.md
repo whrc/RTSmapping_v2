@@ -9,7 +9,7 @@ Living doc for the test suite. **Update this file whenever you add, remove, or m
 Two-tier verification:
 
 - **Tier 1 — `pytest tests/`**: runs on synthetic fixtures, no GCS, no GPU. Fast suite ~12 s, plus the end-to-end train-smoke at ~130 s. Guards code correctness and contracts. **Must be green before any real-data work.**
-- **Tier 2 — real-data scripts**: runs on the real v2-alpha bucket on the L4 VM.
+- **Tier 2 — real-data scripts**: runs on the real D0.1 bucket on the L4 VM.
     - Phase 0 data checks: `scripts/check_data_content.py` (bucket structure) + `scripts/check_data.py` (DataLoader preview).
     - Phase 1 training smoke: `python scripts/train.py --config configs/smoke.yaml` (2 epochs on a subset of real regions; inference.md §6.4 gate).
     - Inference validation: `scripts/validate_inference_tiny.py` (real 2025 quads + GPU; 11 PASS/FAIL checks on overlap/stitching/fusion/NoData/resume — results in `docs/inference_validation.md`).
@@ -70,6 +70,7 @@ Fresh temp dir per test — no cross-test state leakage.
 | `test_no_region_leakage_fails_on_overlap` | Region in two splits → `ValueError` mentioning the region | real |
 | `test_split_summary_counts` | Per-split positive/negative counts match the fixture | real |
 | `test_load_tile_allowlist_parses_and_rejects_empty` | One id per line, blanks ignored; empty file → `ValueError` | real — `splits.tile_allowlist` |
+| `test_a_train_only_root_resolves_wholly_to_train` | `get_train_tile_ids`: every tile of a `data.train_only_roots` root goes to train whatever its region (val, test, `none`); without the setting train stays region-resolved; a root not among the data roots is an error | real — the held-out root's only route into training (`data/mining.md` §9) |
 
 ### [test_normalization.py](test_normalization.py)
 
@@ -339,7 +340,7 @@ Forward-path tests for `models/foundation.py` (FoundationSegmenter: DINOv3/ViT e
 | `test_min_delta_ignores_noise` | Gains below min_delta don't reset counter | real |
 | `test_missing_metric_key_raises` | Metric name absent from dict → `KeyError` | real |
 | `test_state_dict_restores_observation_state` | save/load reproduces history + best + counters | real |
-| `test_load_state_dict_keeps_config_hyperparameters` | Resume takes patience/min_delta/start_epoch from **config**, not the checkpoint | real — regression, v2.1 gate resume silently kept a stale start_epoch=101 |
+| `test_load_state_dict_keeps_config_hyperparameters` | Resume takes patience/min_delta/start_epoch from **config**, not the checkpoint | real — regression, M3.0 gate resume silently kept a stale start_epoch=101 |
 | `test_lowered_start_epoch_takes_effect_after_resume` | End-to-end: a resumed run stops on the new, lower start_epoch | real — regression |
 
 ### [test_checkpoint.py](test_checkpoint.py)
@@ -800,6 +801,9 @@ or every ten minutes forever. No Docker, no GCS, no network — stage commands a
 | `test_dry_run_does_not_block_on_a_running_detached_stage` | `--dry-run` always returns | real — a running detached stage used to fall into the polling loop and hang |
 | `test_shard_does_not_wait_on_the_s2_export` | sharding reads no imagery | real — would idle ~11 days for nothing |
 | `test_infer_still_requires_the_s2_index` | NDVI prerequisite moved, did not vanish | real |
+| `test_infer_refuses_until_a_gpu_type_is_chosen` | `_infer_cmd` raises, naming `fleet`, while `config.yaml` `fleet:` is empty or lacks `zones` | real — the GPU type is decided at the 2019 launch; nothing may be created before it |
+| `test_infer_creates_that_years_fleet` | the launcher gets the year's own run base, both index paths, all three seed packages, the fleet shape, Spot by default, and the GCS billing project | real — a wrong year's run base would put two years' tiles in one queue |
+| `test_infer_can_run_on_demand_and_across_zones` | `spot: false` reaches the launcher as `SPOT=0`; a zone list becomes a comma-joined `ZONES` (→ regional MIG) | real |
 | `test_year_detail_names_the_gate` | a blocked year says what is wanted | real |
 | `test_failure_alerts_once_not_every_tick` | announce-once, not every cron tick | real — the reason anyone keeps reading the channel |
 | `test_gate_alert_names_the_stage` | the alert is actionable | real |
@@ -811,6 +815,43 @@ or every ten minutes forever. No Docker, no GCS, no network — stage commands a
 | `test_expect_quads_for_year_picks_that_years_delivered_count` | the reconciliation target is per-year, defaulting when unmeasured | real — 2019 delivered 308,459 against 2022's 309,107; the Dove constellation grew across the archive |
 | `test_expect_quads_for_still_accepts_a_plain_int` | an unmigrated scalar config keeps working | real — `/opt/rts/RTSmapping_v2` is a live shared checkout |
 | `test_quad_index_reconciles_against_the_years_own_count` | the year's own count reaches `--expect-quads`, and the default does not | real — as a single scalar this guard fired on genuine early-year coverage gaps instead of the filename regressions it exists to catch |
+
+### [test_gpu_watcher.py](test_gpu_watcher.py)
+
+`scripts/gpu_watcher.py` — the cron job on `rts-ops` that starts, stops and resizes paid GPU
+machines ([`computing/gpu_operations.md`](../computing/gpu_operations.md) §2). Its mistakes cost
+money both ways — a missed restart idles a training wave for hours, a wrong start or a missed stop
+bills a GPU nobody uses — so the tests pin each rule to the exact states that should and should not
+fire it, plus the safety filter that keeps it off anything not ours. Pure functions only: no
+`gcloud`, no GCS. The I/O layer was exercised read-only against the live project (`--status`,
+`--dry-run`, 2026-11-19: nothing to act on).
+
+| Test | Checks | Strictness |
+|------|--------|------------|
+| `test_starts_a_stopped_vm_whose_wave_is_not_done` | TERMINATED + active wave → `start` | real — the preemption recovery |
+| `test_leaves_a_stopped_vm_alone_when_its_wave_is_done_or_absent` | done or no queue → nothing | real — a finished wave must never be restarted |
+| `test_watcher_off_leaves_even_an_active_wave_alone` | `watcher=off` overrides every rule | real — hand work on the VM |
+| `test_stops_a_running_vm_whose_wave_is_done` | RUNNING + done → `stop` | real — the failed power-off |
+| `test_never_stops_a_running_vm_that_has_no_wave` | started by hand: nothing for 12 h, then only a reminder alert | real |
+| `test_transitional_states_are_left_for_the_next_pass` | STAGING/PROVISIONING/STOPPING/SUSPENDING → nothing | real |
+| `test_a_stale_log_on_a_running_wave_alerts_with_a_per_boot_key` | log 2 h old → one alert keyed on the boot time | real |
+| `test_no_stuck_alert_in_the_first_hour_after_a_boot` | grace period while the new heartbeat starts | real — the old wave's heartbeat is still there |
+| `test_a_fresh_heartbeat_is_not_stuck` | recent heartbeat + log → nothing | real |
+| `test_a_missing_heartbeat_after_the_grace_period_is_stuck` | no heartbeat object after an hour → alert | real |
+| `test_heartbeat_age_takes_the_older_signal` | the staler of loop-alive and log-moving wins | real |
+| `test_a_finished_wave_is_announced` | final heartbeat with `wave_done` → one alert keyed on the wave | shallow |
+| `test_a_previous_waves_heartbeat_does_not_announce_the_current_one` | `wave_id` must match | real |
+| `test_no_capacity_alert_only_after_the_threshold` | `start` every pass; the alert only after 3 h | real |
+| `test_resizes_a_fleet_once_every_shard_is_done` | done == total → `resize0` + announcement | real — the fleet's only automatic stop |
+| `test_does_not_resize_a_fleet_with_shards_left` | one shard short → nothing | real |
+| `test_an_unreadable_or_empty_queue_never_resizes` | total 0 or no snapshot is not "all done" | real — would kill a fleet whose index had not been read yet |
+| `test_a_fleet_already_at_zero_is_left_alone` | size 0 → nothing | shallow |
+| `test_an_empty_fleet_alerts_after_the_threshold` | no VM running for 3 h → alert | real |
+| `test_select_vms_keeps_only_our_training_and_cpu_vms` | needs `owner=rts`, role train/cpu, a matching name, and name/role agreement; `rts-ops` is never selected | real — the safety filter |
+| `test_select_migs_keeps_only_year_fleets` | only `rts-infer-<4 digits>` | real — pilot fleets and other teams' groups are invisible |
+| `test_update_since_sets_once_and_clears` | first sighting kept; cleared when the condition ends | real |
+| `test_unannounced_drops_seen_alerts_but_keeps_actions` | announce-once applies to alerts only | real |
+| `test_parse_time_handles_gce_offsets` | RFC 3339 offsets and `Z` compare correctly | real |
 
 ### [test_watchdog.py](test_watchdog.py)
 
@@ -1022,7 +1063,7 @@ Tier-1 object operating-point tuner (`scripts/tune_object_operating_point.py`, r
 
 ### [test_pretrain_corpus.py](test_pretrain_corpus.py)
 
-v2.1 SSL corpus sampling/exclusion/quality logic (`pretraining/corpus.py`), CPU-only, no GCS.
+M3.0 SSL corpus sampling/exclusion/quality logic (`pretraining/corpus.py`), CPU-only, no GCS.
 
 | Test | Checks | Strictness |
 |---|---|---|
@@ -1038,7 +1079,7 @@ v2.1 SSL corpus sampling/exclusion/quality logic (`pretraining/corpus.py`), CPU-
 
 ### [test_pretrain_mim.py](test_pretrain_mim.py)
 
-v2.1 MAE masking + item loading (`pretraining/mim_dataset.py`), CPU-only.
+M3.0 MAE masking + item loading (`pretraining/mim_dataset.py`), CPU-only.
 
 | Test | Checks | Strictness |
 |---|---|---|
@@ -1141,6 +1182,9 @@ and the `no_imagery.csv` sweep remain unasserted.
 | `test_zero_replicates_is_allowed` | `n_replicates=0` yields a pure coverage queue | shallow |
 | `test_rebuild_is_identical` | deterministic under seed 42 | real — rebuildable manifest |
 | `test_duplicate_input_ids_are_rejected` | a duplicated `rts_id` in the inventory is an error | real |
+| `test_order_col_ascending_cuts_batches_by_rank` | `order_col='rank', ascending=True` cuts batches in rank order | real — the categorisation queue (`data/mining.md` §6) |
+| `test_append_leaves_every_existing_row_unchanged` | `existing=` keeps every earlier row identical, covers each new item once, numbers new batches after the last | real — done batches, claims and verdicts stay valid as the queue grows (§10) |
+| `test_append_with_nothing_new_returns_the_manifest_unchanged` | re-appending the same items is a no-op | real |
 
 ### [test_review_store.py](test_review_store.py)
 
@@ -1161,11 +1205,17 @@ and the `no_imagery.csv` sweep remain unasserted.
 | `test_submit_is_idempotent` | a retried submit neither doubles nor overwrites | real — double-click / retry safety |
 | `test_submit_rejects_an_id_from_another_batch` | cross-batch verdicts are an error | real |
 | `test_submit_rejects_an_unknown_verdict` | vocabulary is enforced | real |
+| `test_the_default_vocabulary_is_the_census_one` | `ReviewStore.verdicts` defaults to rts / false / unsure | real — the census is unchanged |
+| `test_a_campaign_can_set_its_own_vocabulary` | a store built with asis / adjust / drop accepts those and rejects `rts` | real — the mining categorisation campaign |
 | `test_submit_rejects_an_unknown_batch` | unknown batch is an error | shallow |
 | `test_injected_items_are_flagged_in_the_record` | replicates are marked in the JSONL, so the merge can separate them | real |
 | `test_batch_items_are_in_presentation_order_with_crop_keys` | shuffled order preserved; all four crop keys (outlined + plain) derived from the prefix | real |
 | `test_headline_counts_only_a_contiguous_prefix` | finishing a later batch does not inflate the headline claim | real — the product's honesty guard |
 | `test_progress_counts_coverage_items_not_injected_ones` | injected items excluded from coverage totals | real |
+| `test_census_status_reads_the_latest_coverage_verdict` | `CensusStatus` reads new census files on refresh, latest coverage verdict wins, a replicate never changes it | real — the colours and the banner of the re-visit app |
+| `test_revisit_submit_writes_census_overrides_once` | a re-visit submit with `false`/`unsure` writes one create-only `override_revisit_<batch>.jsonl` with the census batch and `previous_verdict`; a retry keeps the first file | real — the write-back to the verdict app (`data/mining.md` §8) |
+| `test_a_campaign_without_a_census_writes_no_override` | no `CENSUS_PREFIX` → `false` is an ordinary verdict and nothing is written to the census | real |
+| `test_an_override_for_an_id_the_census_lacks_is_refused` | an unknown id or a non-override verdict is a `ValueError` | real |
 
 ### [test_review_app.py](test_review_app.py)
 
@@ -1188,7 +1238,7 @@ plus a stubbed IAP verifier, via FastAPI's `TestClient`.
 | `test_submit_persists_and_is_idempotent` | written=True then written=False | real |
 | `test_bad_verdict_is_a_400_not_a_500` | store `ValueError` maps to a client error | real |
 | `test_progress_tracks_submissions` | progress reflects a completed batch | real |
-| `test_index_serves_the_rater` | the UI is served at `/` and contains the `#coord` line and copy button for the printed centroid (the JS that fills and copies it is not run) | shallow |
+| `test_index_serves_the_rater` | the UI is served at `/` and contains the `#coord` line, the `#idtxt` polygon id and copy button, the outline `#legend`, and fetches `/api/config` for its buttons (the JS is not run) | shallow |
 | `test_iap_identity_is_used_when_present` | a verified IAP assertion sets the reviewer | real |
 | `test_client_cannot_override_the_iap_identity` | a supplied name is ignored behind IAP | real — attribution feeds κ and the audit trail, so it must not be typeable |
 | `test_claim_is_recorded_under_the_iap_identity` | the verdict JSONL carries the authenticated address, not the client's | real |
@@ -1197,6 +1247,12 @@ plus a stubbed IAP verifier, via FastAPI's `TestClient`.
 | `test_no_identity_at_all_is_a_403` | no name and no assertion is refused | real |
 | `test_me_reports_no_identity_rather_than_failing` | `/api/me` answers before the UI has a name | real — the UI calls it first |
 | `test_connect_bills_the_configured_project` | `_connect` opens the bucket with `user_project=$REVIEW_BILLING_PROJECT` (None when unset) | real — the bucket went Requester Pays 2026-10-28 and every call without a billing project 400s; the fake bucket cannot model this, so the test pins the argument |
+| `test_config_reports_the_census_vocabulary_by_default` | `/api/config` returns the default name, rts / false / unsure and no census overrides when the env is unset | real — the census is unchanged |
+| `test_a_campaign_vocabulary_comes_from_the_environment` | with `REVIEW_VERDICTS=asis,adjust,drop`: `/api/config` reports it, `rts` is a 400, `adjust` is written | real — the mining campaign on :8080 (`data/mining.md` §8) |
+| `test_revisit_config_names_the_app_and_its_census_overrides` | with `REVIEW_NAME` and `CENSUS_PREFIX`: `/api/config` reports the name and `unsure`/`false` as census overrides | real |
+| `test_revisit_items_carry_outlines_coloured_by_the_census_now` | a batch with an outline file: each ring is tagged `target`, its census verdict, or `unreviewed`; the target's `census_verdict` is served | real — the page's colours |
+| `test_a_batch_without_an_outline_file_has_no_outlines` | no outline file → no `outlines` key (the page falls back to burned-in crops); `census_verdict` is None for an unreviewed id | real |
+| `test_revisit_unsure_and_no_overwrite_the_census_on_submit` | end to end: submit writes the override file, `merge_verdicts` over the census files returns the override, the re-visit record keeps all four verdicts | real — the user-facing promise |
 
 ### [test_review_merge.py](test_review_merge.py)
 
@@ -1224,6 +1280,7 @@ inventory plus the agreement statistics (§7–§8). GPU-free, network-free.
 | `test_read_verdicts_reads_every_batch_file` | all batch JSONLs are pooled | real |
 | `test_read_verdicts_of_an_empty_campaign_is_an_empty_frame` | empty campaign has a usable schema | shallow |
 | `test_duplicate_coverage_verdicts_do_not_inflate_the_pair_count` | joining on a non-unique id must not multiply the agreement sample | real — guards a silent kappa inflation |
+| `test_an_override_wins_but_kappa_keeps_the_original_verdict` | a census override is the merged verdict, while the replicate pairs with the original coverage verdict | real — overrides must not move κ |
 
 ### [test_unsure_package.py](test_unsure_package.py)
 
@@ -1293,6 +1350,103 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 
 ---
 
+### [test_mining.py](test_mining.py)
+
+`data/mining.py` — the shared rules that turn census verdicts into tiles (`data/mining.md`). Synthetic polygons on the z15 grid; GPU-free, network-free.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_geohash_reproduces_d1_tile_ids` | geohash-12 of two D1.0 centroids equals their Tile_IDs | real — mined ids follow data.md §3.2 |
+| `test_window_bounds_sit_on_the_z15_pixel_grid` | a real D1.0 tile edge is a whole pixel from WORLD_MIN; windows are 512 px | real — `read_tile` reads without resampling |
+| `test_candidate_windows_contain_the_seed_with_margin` | every candidate holds the seed bbox with ≥ `margin_px` | real |
+| `test_a_seed_too_large_for_one_window_has_no_candidates` | a seed wider than 512 − 2·margin gets none | real |
+| `test_negative_window_excludes_open_and_rts_polygons` | a hard-negative window avoids nearby rts and unreviewed polygons | real — rule 2 |
+| `test_negative_seed_without_a_pure_window_is_not_placed` | an unsure polygon closer than the margin leaves the seed unplaced | real |
+| `test_a_seed_inside_an_accepted_window_joins_it` | the second seed joins; one window | real |
+| `test_new_windows_respect_the_iou_cap` | two nearby seeds' windows overlap by IoU ≤ 0.25 | real |
+| `test_uncovered_windows_and_taken_tile_ids_are_skipped` | `covered` and `taken_ids` rule windows out | real |
+| `test_placement_is_deterministic` | same input, same windows | real |
+| `test_a_rerun_keeps_every_earlier_window` | `fixed` windows keep tile_id and origin; earlier seeds join them; new windows respect the IoU cap against them | real — append-only (§10) |
+| `test_region_of_points_falls_back_to_none` | inside → region name, outside → `none` | real |
+| `test_heldout_is_decided_by_footprint` | a window grazing a held-out region counts as touching it | real — leakage guard (§9) |
+| `test_false_rate_pools_small_regions` | < 20 decided → pooled rate, also for unseen regions | real |
+| `test_priority_fills_unrepresented_regions_first_and_interleaves` | v = (1+fr)/(1+N+k) puts B (no positives) before A, lowest max_prob first | real — §6 |
+| `test_false_rate_doubles_a_regions_share` | fr = 1 vs 0 → 4 vs 2 of the top 6 | real |
+| `test_asis_polygon_is_one_in_the_core_and_ignore_on_the_ring` | ring-width formula; 1 only inside the eroded core, 255 at the outline | real — §5 |
+| `test_anything_that_may_be_rts_without_a_usable_outline_is_ignore[...]` (6 cases) | uncategorised, drop, adjust without edit, unsure, unreviewed, disputed → 255, never 1 | real |
+| `test_rts_cut_by_the_window_edge_is_ignore` | a cut asis polygon is 255 | real — partial-target rule |
+| `test_false_polygon_is_background` | false → 0 | real |
+| `test_a_core_under_ten_pixels_makes_the_polygon_ignore` | a tiny asis polygon → 255 | real |
+| `test_ignore_wins_over_a_neighbours_core` | an unsure ring overwrites the next asis core | real — paint order |
+| `test_adjusted_polygon_is_labelled_as_drawn` | an edit replaces the outline, with no ring | real |
+| `test_an_edit_that_leaves_the_window_falls_back_to_ignore` | a value-1 edit crossing the edge → 255 | real |
+| `test_census_status_marks_disputes_and_unreviewed` | replicate disagreement → `disputed`; no verdict → `unreviewed` | real |
+| `test_census_parity_requires_one_coverage_verdict_per_item_of_every_done_batch` | counts match the done batches; a missing coverage verdict names its batch | real — the gate against the VM's record (§12) |
+| `test_census_parity_accepts_an_override_and_counts_its_verdict` | an override is not a duplicate; the verdict counts use it and the snapshot hash changes | real — otherwise the first override would block selection |
+
+### [test_build_revisit_outlines.py](test_build_revisit_outlines.py)
+
+`scripts/build_revisit_outlines.py` — outline geometry for the positive re-visit app (`data/mining.md` §8).
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_a_ring_lands_at_its_place_in_the_crop` | 0–1 crop coordinates with y down, as `render_crop` maps the crop to the image | real — a wrong axis draws every outline in the wrong place |
+| `test_a_batch_outlines_the_target_and_its_neighbours_in_both_views` | tight and wide views hold the polygons whose bbox meets them, target included | real |
+
+### [test_mine_select.py](test_mine_select.py)
+
+`scripts/mine_select.py` — census → windows, categorisation queue, cross check, report (`data/mining.md` §3–§7, §9, §10, §12). Synthetic census and three regions; GPU-free, network-free.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_windows_touching_a_held_out_region_go_to_the_held_out_root` | root = held-out exactly when the footprint touches a val/test region | real — leakage guard |
+| `test_the_queue_puts_the_unrepresented_region_first_and_holds_every_contained_rts` | queue order by region priority; a joined seed shares its window's rank; context columns present | real |
+| `test_known_slumps_block_negatives_and_are_reported` | false on a known slump → listed, no window; rts on one → confirmation; negatives avoid known slumps | real — §7 |
+| `test_a_rerun_on_a_larger_census_keeps_every_earlier_window` | `previous=` keeps every tile_id and origin; newly decided polygons get windows and queue rows | real — append-only |
+| `test_an_earlier_negative_window_that_is_no_longer_pure_is_retired` | a fixed negative window whose seed became `disputed` is inactive, reason `impure` | real |
+| `test_a_polygon_touching_a_negative_window_edge_does_not_retire_it` | an edge contact (no pixel inside) leaves the window active | real — found on the live census: 29 grid-aligned polygons touch negative windows |
+| `test_selection_is_deterministic` | 60 random polygons → identical tiles and queue | real |
+| `test_main_writes_the_plan_and_records_the_census` | end to end through files: tiles.gpkg (EPSG:3857), queue order, census record in report.json | real |
+| `test_main_stops_when_the_census_does_not_match_the_vm_record` | a batch file missing a coverage verdict stops the run, naming the batch | real |
+
+### [test_mine_stage.py](test_mine_stage.py)
+
+`scripts/mine_stage.py` — plan + categorisation + edits → staged roots (`data/mining.md` §5, §8, §9, §12). Imagery faked; GPU-free, network-free, torch-free.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_stage_writes_both_roots_laid_out_like_d1` | delta and held-out roots; RGB 3×uint8, EXTRA 1×float32, EPSG:3857 at 4.777 m; Tile_ID = geohash of the centroid; label file iff positive; counts | real |
+| `test_positive_labels_follow_categories_and_edits` | an edited polygon is labelled as drawn; `category` and `UIDs` provenance | real |
+| `test_unedited_adjust_polygons_go_to_the_adjust_list_and_are_not_staged` | adjust without edit → adjust_list.gpkg, tile skipped as `few_ones` | real — §8 |
+| `test_a_window_with_missing_imagery_is_dropped` | one NoData pixel drops the tile | real |
+| `test_staging_reports_drift_against_the_lineage_stats` | per-channel mean shift in σ of the fixed stats | real — §11 |
+| `test_bad_edits_fail_loudly` | value ∉ {1, 255} or a non-rts id → `ValueError` | real |
+| `test_a_tile_id_already_in_the_pool_fails_loudly` | a collision with an existing root stops staging | real |
+| `test_version_json_records_the_freeze` | data id, root, snapshot hashes, counts | real |
+
+The real imagery path (`inference.tiles` readers, Requester Pays, the S2 bucket rewrite) is not unit-tested; it was smoke-run on 3 live 2025 windows on 2026-11-20.
+
+### [test_check_versions.py](test_check_versions.py)
+
+`scripts/check_versions.py` — keeps `versions.yaml` (the data/model/epoch version SSoT) honest. Synthetic repos under `tmp_path`, GPU-free, network-free.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_real_repo_is_clean` | the checked-in registry, configs, docs and code all agree — fails the day someone writes a retired name in a doc or points `baseline.yaml` at another root | real |
+| `test_good_registry_is_clean` | a minimal valid registry produces no problems | real |
+| `test_integrity_rejects[...]` (11 cases) | duplicate id, malformed data/model id, rejected without verdict, no/two deployed-or-current, dangling `data`, cross-kind `parent`, epoch naming a non-model, retired name → unknown id, invalid status — each fails with its own message | real |
+| `test_candidate_status_is_allowed` | a data entry with status `candidate` (staged, under evaluation) passes and does not count as `current` | real |
+| `test_doc_pointer_must_exist` | an entry's `doc` path must exist | real |
+| `test_config_data_version_must_be_a_data_id` | only the config with `data.version: '1.0'` is flagged; `D1.0` and configs with no version pass | real |
+| `test_baseline_roots_must_sit_under_current_data_root` | exactly the one baseline path under a different bucket is flagged | real |
+| `test_version_json_must_match_registry` | `data/version.json` version and gcs_root must equal the registry entry | real |
+| `test_unknown_id_mentioned_in_prose_is_flagged` | an unregistered id in a doc is reported with file:line; known ids are not | real |
+| `test_retired_name_flagged_as_bare_word` | a retired name used bare, in a doc or a docstring, is flagged with its replacement id | real |
+| `test_legacy_names_inside_paths_and_filenames_are_left_alone` | `training/v1.0`, `docs/v1.0_qc.md`, `v1_1_seed42.yaml`, `RTS_MODEL_V21`, branch `v2.1-pretraining`, `v1.0.3` are not flagged | real |
+| `test_history_and_run_configs_are_not_scanned` | `docs/archive/`, `docs/superpowers/` and `configs/` comments are exempt | real |
+
+The legacy-name check is regex-based, so it is deliberately blind to a retired name that appears inside a longer token; that is the design (physical paths keep their legacy label and are looked up through each entry's `physical` field), not a gap.
+
 ## Coverage gaps (known)
 
 Deliberately deferred — most are better caught by Tier 2 against real data than by more synthetic fixtures. Don't close these by adding fake tests; address them when real data lands or when a bug motivates it.
@@ -1305,6 +1459,14 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 6. **Numerical edge cases in Welford** — single distribution, realistic scale. No adversarial `1e10 + 1e-10` test for catastrophic cancellation. Fine for imagery in practice.
 7. **Malformed metadata** — missing column, bad `TrainClass`, duplicate `Tile_id`. `load_metadata()` has the guards but they're not exercised.
 8. **Object-scorecard real-data execution (Tier 2)** — `test_object_scorecard.py` covers all report-only *logic* on synthetic arrays, but the GPU/real-data runs are not in pytest: (a) `score_insample_train.py` `_build_cache` (ensemble inference over the train sample → `*_probs.npz`) is exercised only on the L4 VM; (b) `probe_change_signal.py` needs an L4-built `*_change.npz` (|ΔNDVI| over the 2024−2023 train year-pair for the val tiles) — its construction is imagery-layout-dependent and not yet written; (c) parity of the scorecard's aggregate against the frozen Finding-K numbers is a Tier-2 check on the real val/test caches.
+9. **Job-machine shell scripts** — `computing/create_train_vm.sh`, `train_vm_startup.sh`,
+   `train_wave.sh`, `create_inference_fleet.sh` and the resume/archive branches of
+   `scripts/run_gpu_pool.sh` have no tests; they are syntax-checked (`bash -n`) and verified by the
+   live drills in `computing/gpu_operations.md` (preemption, wave end, a 1-VM MIG on a scratch base).
+   `gpu_watcher.py`'s `gcloud`/GCS layer is likewise covered only by read-only live runs.
+10. **Stage tests write the repo's `interannual_inference/PROGRESS.md`** — `run_stage.run` calls
+    `refresh_progress`, which rewrites the tracked file's timestamp, breaking convention 7. Restore
+    the file after a local run until the path is taken from the config.
 
 ---
 
@@ -1326,8 +1488,13 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-11-27 — Positive re-visit app: new `test_build_revisit_outlines.py` (2); `+4` each in `test_review_store.py` (census status, create-only overrides) and `test_review_app.py` (name, live outline colours, write-back end to end); `+1` in `test_review_merge.py` (override wins, kappa keeps the original) and `test_mining.py` (parity accepts an override). Green: 188 passed across the review, mining, merge and versions files in a venv without torch.
 - 2026-11-20 — `cgm` build: new `test_cgm.py` (24 tests). One first-draft assertion was wrong, not the code: it expected the `cgm` model's inner UNet++ to match the plain model tensor for tensor at the same seed. The encoder does, but smp builds the classification head before drawing the decoder's init, so the decoder differs like a seed change; the test now pins names, shapes and the encoder only. Green: 96 passed across `test_cgm.py` and the model, loss, freeze, train-helper, package and census files. Full suite on the laptop: the same 36 laptop-only failures in the same six files as before (`docs/cgm.md` §4), none new.
+- 2026-11-20 — Review mining, step 1: `+1` in `test_check_versions.py` (`test_candidate_status_is_allowed`). D4.0 is registered as `candidate` before it is staged, so the registry needed a status for "staged, under evaluation" that is neither `current` nor `rejected`. Green: 22 passed.
+- 2026-11-20 — Review mining, steps 2–6 (`data/mining.md`): new `test_mining.py` (31), `test_mine_select.py` (9), `test_mine_stage.py` (8); `+1` in `test_splits.py` (train-only roots), `+3` in `test_review_manifest.py` (`--order-col`, `--append`), `+2` each in `test_review_store.py` and `test_review_app.py` (per-campaign vocabulary); `test_index_serves_the_rater` also checks the rater reads `/api/config`. Written before the code and seen failing. The edge-contact test came from running selection on the live census. Run locally in a geopandas env without torch.
+- 2026-11-19 — Compute after PDG: new `test_gpu_watcher.py` (24 tests) for `scripts/gpu_watcher.py`, and +3 in `test_interannual_inference.py` for the `infer` stage, which now creates a per-year Spot fleet (`computing/create_inference_fleet.sh`) instead of starting a supervisor on the retired 8×A100 master. The watcher acts on paid machines, so its tests pin both directions — every state that must trigger a start/stop/resize and the neighbouring states that must not (a finished wave, `watcher=off`, a queue not yet readable). `_infer_cmd` refuses while `config.yaml` `fleet:` is empty, because the GPU type is chosen at the 2019 launch. All synthetic/CPU. Green here: 24 + 74 passed, with the 2 known Windows-only failures above. Found, not fixed: stage tests rewrite the tracked `PROGRESS.md` (Coverage gaps #10). Shell scripts untested (gap #9).
 - 2026-11-18 — cgm Phase 0: new `test_diag_fp_census.py` (9 tests) for `scripts/diag_fp_census.py`, the census error analysis behind the `cgm` go/no-go. The tile window is a *projected* square (+-1,223 m in EPSG:3857, about 420 m on the ground at 70N), and two tests exist only to keep it that way. A first draft asserted the last band's right edge was 1.0001; pandas rounds interval labels to 3 d.p., so it read 1.0. The band was right and the assertion wrong, so the test now checks that 1.0 lands in the top band. All synthetic/CPU. Green: 9 passed (8 pandas-only, 1 geopandas).
+- 2026-11-18 — Version registry: new `test_check_versions.py` (21 tests, 11 of them one parametrized integrity test) for `scripts/check_versions.py`. The test that runs the *real* repo is the point: the renumber (v1.0/v1.1/v2.1/… → `D`/`M` ids in `versions.yaml`) cannot quietly regress, because any new bare legacy name in a doc or docstring fails it. The checker's first run doubled as the audit (188 hits, cleared by a mechanical pass plus hand edits to the ledger). One false positive surfaced, the `v2.1-pretraining` branch name, which is why hyphenated compounds are exempt from the generic names. All synthetic/CPU. Green: 21 passed here; the rest of the suite needs `torch`, absent in this environment.
 - 2026-09-28 — Zero was never reserved for NoData: **+4 tests** (`test_build_rgb_chips.py` 10→13, `test_review_crops.py` 23→24). The operator spotted crops striped `NO IMAGERY` over ground that opened complete in QGIS. Planet's 8-bit basemaps clamp deep shadow and dark water to exactly `(0,0,0)` with `alpha=255`; `write_rgb_chip` wrote NoData as 0 as well, so the chip could not say which was which and `render_crop` striped both — pooled over seven sampled quads, **68.8% of striped pixels were valid imagery**. No threshold could have separated them; the ambiguity was in the sentinel. The fix floors valid imagery at 1. The guard that matters is `test_black_imagery_and_absent_imagery_are_written_differently`: one quad, the same `(0,0,0)` in both halves, alpha the only difference — verified red on `clip(rgb, 0, 255)` and green on `clip(rgb, 1, 255)`. The older `test_write_rgb_chip_is_georeferenced_uint8_and_matches_quad_values` could never have caught it: its fixture paints `(10,20,30)`, so the sentinel collision it was blind to never arose. **126 passed** across the nine review/chip/claim files in `rts-infer:v1`. See `post-inference/review_campaign.md` §4.4 and `training/training.md` §4.4.
 - 2026-09-23 — Review-app context, neighbours and a claim TTL that never fired: **+22 tests** (`test_review_crops.py` 12→23, new `test_build_review_crops.py` with 11, `test_claim.py` 9→13, `test_build_rgb_chips.py` 6→10, `test_review_app.py` +2). Three of them exist because a fake was too kind. `test_claim.py`'s `_FakeBucket` modelled GCS's create-if-absent atomicity but not its IAM, so nothing could catch that the live review app's runtime identity held `objectCreator` — which grants neither overwrite nor delete. Heartbeats 500'd into a `fetch` with no `.catch` and stale reclaims swallowed their 403 for seven weeks, stranding 18 batches and freezing the campaign's headline claim. The new `_CreateOnlyBucket` reproduces it in four lines. The rest guard the crop archive: `test_resume_skips_a_polygon_that_already_has_crops` pins the rule that let a rebuilt chip mosaic change nothing, `test_context_tiles_cover_the_whole_wide_crop` pins the tile selection that was only ever wide enough for the detection itself, and `test_absent_imagery_is_striped_not_black` pins the reason none of it was noticed — missing pixels rendered as black, which is also what dark water looks like. Green in `rts-infer:v1` (**128 passed** across the nine review/claim/chip files). See `post-inference/review_campaign.md` §4.1, §4.3, §6.2.
 - 2026-04-22 — Initial suite: 24 tests across 4 files, all green. Covers Phase 0 data pipeline. See plan for context.
@@ -1357,3 +1524,12 @@ object. Worse, `gcs_parity.py`'s own docstring records that the 200-object sampl
 and rejected, because the test that corrupts 1 object in 20 showed a sample cannot cover a 42 M-object
 prefix. Both were deleted and the gate re-measured with `gcs_parity.py`. Checking `scripts/` before
 writing a script would have cost a minute.
+
+### [test_export_candidates_geojson.py](test_export_candidates_geojson.py)
+
+`scripts/export_candidates_geojson.py` — candidates + review status as GeoJSON. GPU-free, network-free.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_status_mapping_and_unverified` | rts/false/unsure map to rts/false_positive/unsure; no verdict → unverified; an injected replicate does not override the coverage verdict | real |
+| `test_all_rows_kept_in_4326` | row count preserved, CRS is EPSG:4326, `tile_ids` dropped | real |

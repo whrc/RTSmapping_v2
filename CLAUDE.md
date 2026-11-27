@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Semantic segmentation of Retrogressive Thaw Slumps (RTS) in Arctic satellite imagery for pan-arctic mapping (60–74°N). Trains on 2024 PlanetScope basemap imagery. The 2025 map is delivered; the **frozen** deployed model is now being run over **2019–2024** as well, to turn that single epoch into an interannual series — see `interannual_inference/`.
+Semantic segmentation of Retrogressive Thaw Slumps (RTS) in Arctic satellite imagery for pan-arctic mapping (60–74°N). Trains on 2024 PlanetScope basemap imagery. The 2025 map is delivered; the deployed model is now being run over **2019–2024** as well, to turn that single epoch into an interannual series — see `interannual_inference/`. Each year is also a turn of a feedback loop: its review census is mined into training data (`data/mining.md`), so a later year may be inferred by a better model; `versions.yaml` records which model ran each epoch.
 
 This is a **solo research project**. Prioritise simplicity, maintainability, and reproducibility. Do not over-engineer with unnecessary abstractions, factory patterns, or deep class hierarchies. Flat is better than nested. A solo researcher needs to read and debug this code quickly.
 
@@ -57,6 +57,7 @@ Every component has a detailed markdown spec. **Always read the relevant spec be
 | Docker setup | `computing/docker_training.md` |
 | VM provisioning | `computing/vm_instruction.md` |
 | Multi-year run: stages, gates, state, alerts | `interannual_inference/README.md` |
+| Mining review verdicts into training data | `data/mining.md` |
 | Planet basemap acquisition (Heidi's side) | `planetscope-download/README.md` |
 | Progress Log | `current_working_status.md` |
 
@@ -79,6 +80,8 @@ See `tests/tests.md` for the test-suite living doc — per-test inventory, stric
 ### Rule 5: Single Source of Truth
 
 This repo follows SSoT standard, if one variable is mentioned multiple places, reference to the place where the SSoT exist.
+
+Versions follow this rule too: `versions.yaml` is the SSoT for what every data (`D1.0`) and model (`M1.0`) version and inference epoch means, and holds the numbering scheme. Add a new version there **first**, cite it by id (never the old `vX.Y`-style names), and run `python scripts/check_versions.py`.
 
 ## Technical Constraints
 

@@ -176,3 +176,21 @@ def test_duplicate_coverage_verdicts_do_not_inflate_the_pair_count():
     pairs = replicate_pairs(v)
     assert len(pairs) == 1
     assert pairs.iloc[0]["verdict_coverage"] == "false"  # the latest one
+
+
+# --- census overrides (the positive re-visit app, data/mining.md §8) -------
+def _override(rts_id, verdict, ts):
+    return {**_verdict(rts_id, verdict, "eve", ts=ts), "override": True,
+            "previous_verdict": "rts", "source": "positive-revisit/b00000"}
+
+
+def test_an_override_wins_but_kappa_keeps_the_original_verdict():
+    v = pd.DataFrame([_verdict(1, "rts", "ann", ts=1.0),
+                      _verdict(1, "rts", "bob", batch="b00003", injected=True, ts=2.0),
+                      _verdict(2, "rts", "ann", ts=1.0),
+                      _override(1, "false", ts=3.0)])
+    merged = merge_verdicts(v, _manifest()).set_index("rts_id")
+    assert merged.loc[1, "qc_verdict"] == "false"
+    assert merged.loc[1, "agreement"]  # the replicate agreed with ann's first look
+    pairs = replicate_pairs(v)
+    assert list(pairs["verdict_coverage"]) == ["rts"]

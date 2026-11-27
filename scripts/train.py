@@ -51,7 +51,8 @@ from data.dataset import RTSDataset, parse_extra_spec  # noqa: E402
 from data.normalization import load_stats, stats_to_arrays  # noqa: E402
 from data.sampler import BalancedBatchSampler, ratio_for_epoch, parse_curriculum_schedule  # noqa: E402
 from data.splits import (  # noqa: E402
-    get_tile_ids, load_metadata_multiroot, load_splits_yaml, load_tile_allowlist,
+    get_tile_ids, get_train_tile_ids, load_metadata_multiroot, load_splits_yaml,
+    load_tile_allowlist,
 )
 from data.transforms import build_eval_transforms, build_train_transforms  # noqa: E402
 from losses import build_loss, tile_existence_loss  # noqa: E402
@@ -234,7 +235,8 @@ def _setup_data(cfg: dict) -> dict:
     tr_aug = build_train_transforms(tile_size, cfg["augmentation"], ignore_index=ignore_idx)
     ev_aug = build_eval_transforms()
 
-    train_ids = get_tile_ids("train", metadata, splits)
+    # Mined roots (data/mining.md §9) are train-only: every tile trains, whatever its region.
+    train_ids = get_train_tile_ids(metadata, splits, cfg["data"].get("train_only_roots"))
     val_ids = get_tile_ids("val_realistic", primary_metadata, splits)
     logger.info("Tile counts: train=%d, val_realistic=%d", len(train_ids), len(val_ids))
 

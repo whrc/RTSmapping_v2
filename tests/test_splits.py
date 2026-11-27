@@ -74,3 +74,20 @@ def test_load_tile_allowlist_parses_and_rejects_empty(tmp_path):
     empty.write_text("\n  \n")
     with pytest.raises(ValueError, match="empty"):
         load_tile_allowlist(empty)
+
+
+def test_a_train_only_root_resolves_wholly_to_train():
+    """data/mining.md §9: a mined root is train-only, whatever its tiles' RegionName."""
+    import pandas as pd
+
+    from data.splits import get_train_tile_ids
+
+    splits = {"train": ["A"], "val_realistic": ["V"], "test_realistic": ["T"]}
+    md = pd.DataFrame({"Tile_ID": ["p1", "p2", "m1", "m2", "h1", "h2"],
+                       "RegionName": ["A", "V", "A", "V", "T", "none"],
+                       "data_root": ["primary", "primary", "mined", "mined", "held", "held"]})
+    assert get_train_tile_ids(md, splits) == ["m1", "p1"]  # no train-only roots: by region
+    assert get_train_tile_ids(md, splits, ["mined"]) == ["m1", "m2", "p1"]
+    assert get_train_tile_ids(md, splits, ["mined", "held"]) == ["h1", "h2", "m1", "m2", "p1"]
+    with pytest.raises(ValueError, match="not among the data roots"):
+        get_train_tile_ids(md, splits, ["typo"])

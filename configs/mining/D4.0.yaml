@@ -1,0 +1,50 @@
+# Mining the 2025 South review census into D4.0 (spec: data/mining.md).
+# Read by scripts/mine_select.py and scripts/mine_stage.py. gs:// inputs are copied into a local
+# cache with `gcloud storage`, billed to billing_project (the buckets are Requester Pays).
+data_id: D4.0
+year: 2025
+billing_project: abruptthawmapping
+
+census:
+  verdicts: gs://rts-arctic-usw1/inference/2025q3_south/review/verdicts/   # trailing / = a prefix
+  manifest: gs://rts-arctic-usw1/inference/2025q3_south/review/manifest.parquet
+  candidates: gs://rts-arctic-usw1/inference/2025q3_south/products/south_rts_candidates.gpkg
+
+# The categorisation campaign (data/mining.md §8) and the optional ArcGIS edits.
+categorise:
+  prefix: inference/2025q3_south/mining/D4.0/categorise          # REVIEW_PREFIX of the :8080 app
+  verdicts: gs://rts-arctic-usw1/inference/2025q3_south/mining/D4.0/categorise/verdicts/
+  manifest: gs://rts-arctic-usw1/inference/2025q3_south/mining/D4.0/categorise/manifest.parquet
+  adjusted: gs://rts-arctic-usw1/inference/2025q3_south/mining/D4.0/adjusted.gpkg   # absent = none yet
+
+# Existing roots: their positive tiles set N(r) (§6) and their Tile_IDs are never reused (§4).
+pool:
+  roots:
+    - gs://rts-arctic-us/training/v1.0
+  regions_geojson: gs://rts-arctic-us/training/v1.0/circumpolar_subregions.geojson
+  splits_yaml: gs://rts-arctic-us/training/v1.0/splits.yaml
+
+# The year's imagery — the pixels the model scored (CLAUDE.md Rule 3).
+imagery:
+  quad_index: gs://rts-arctic-usw1/inference/2025q3_south/quad_index_2025q3_regen.csv
+  s2_index: gs://rts-arctic-usw1/inference/2025q3_south/s2_index_2025_south.csv
+  # The S2 index predates the 2026-08-28 bucket cutover (computing/cutover_runbook.md): same
+  # objects, new bucket.
+  path_rewrite:
+    "gs://rts-mapping-v2-usw1/": "gs://rts-arctic-usw1/"
+  # The lineage's fixed stats (§11): the deployed package's file, for the drift report.
+  normalization_stats: gs://rts-arctic-usw1/inference/2025q3_south/packages/seed42/normalization_stats.json
+
+# Known-slump vectors for the cross check (§7): D1.0's 2024 positive labels (the union of the
+# labelling batches) and its ignore regions. D1.0's labels are a subset of ARTS v6, so ARTS itself
+# is not needed. Empty = cross check skipped (logged).
+known_slumps:
+  - gs://abrupt_thaw/RTS_MODEL_V2/DATA/training_labels/all_positive_labels.geojson
+  - gs://abrupt_thaw/RTS_MODEL_V2/DATA/training_labels/ignore_regions_3Mar2026.geojson
+  - gs://abrupt_thaw/RTS_MODEL_V2/DATA/training_labels/batch2_ignore.json
+  - gs://abrupt_thaw/RTS_MODEL_V2/DATA/training_labels/batch3_ignore_regions.geojson
+
+plan: gs://rts-arctic-usw1/inference/2025q3_south/mining/D4.0/plan/
+
+# Overrides of data.mining.MiningParams; the defaults are the spec's values.
+params: {}

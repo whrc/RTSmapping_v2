@@ -14,11 +14,26 @@ body{font-family:system-ui,sans-serif;background:#191919;color:#eee;margin:0;
 #bar{display:flex;gap:10px;align-items:center;margin:6px;flex-wrap:wrap}
 #imgs{display:flex;gap:8px;margin:6px}
 #imgs img{width:44vw;max-width:560px;image-rendering:auto;border:1px solid #444;
-          background:#000;aspect-ratio:1}
+          background:#000;aspect-ratio:1;display:block}
+.view{position:relative}
+.view svg{position:absolute;inset:1px;width:calc(100% - 2px);height:calc(100% - 2px);
+          pointer-events:none}
+.view polygon{fill:none;vector-effect:non-scaling-stroke}
+.o-target{stroke:red;stroke-width:1.6}
+.o-rts{stroke:#3fd0ff;stroke-width:1.1}
+.o-unreviewed{stroke:#ffd400;stroke-width:1.1}
+.o-false,.o-unsure{stroke:#a0a0a0;stroke-width:.8;stroke-opacity:.7}
+#legend{font-size:13px;color:#ccc;margin:2px}
+#legend i{display:inline-block;width:18px;height:0;border-top:2px solid;
+          vertical-align:middle;margin:0 4px 0 10px}
+#banner{background:#a33;color:#fff;padding:4px 10px;border-radius:3px;margin:4px}
+#appname{font-weight:600;font-size:16px}
 button{font-size:15px;padding:6px 14px;cursor:pointer}
 button:disabled{opacity:.4;cursor:default}
 .v-rts{background:#2a78d6;color:#fff}.v-false{background:#666;color:#fff}
 .v-unsure{background:#eda100;color:#000}
+.v-asis{background:#2a78d6;color:#fff}.v-adjust{background:#eda100;color:#000}
+.v-drop{background:#666;color:#fff}
 #meta{font-size:15px}#status,#campaign{color:#aaa;font-size:13px}
 #coord{font-size:15px;font-variant-numeric:tabular-nums}
 #copy{font-size:14px;padding:1px 6px;margin-left:6px}
@@ -28,10 +43,9 @@ kbd{background:#333;border-radius:3px;padding:1px 5px}
 </style>
 
 <div id="bar">
+  <span id="appname"></span>
   <span id="meta">loading…</span>
-  <button class="v-rts" onclick="rate('rts')">RTS <kbd>1</kbd></button>
-  <button class="v-false" onclick="rate('false')">false <kbd>2</kbd></button>
-  <button class="v-unsure" onclick="rate('unsure')">unsure <kbd>3</kbd></button>
+  <span id="verdicts"></span>
   <button onclick="nav(-1)">◀ <kbd>←</kbd></button>
   <button onclick="nav(1)">▶ <kbd>→</kbd></button>
   <button onclick="toggleOutline()"><span id="outline">outline: on</span>
@@ -40,8 +54,17 @@ kbd{background:#333;border-radius:3px;padding:1px 5px}
     SUBMIT batch</button>
 </div>
 <div id="track"><div id="fill"></div></div>
-<div id="imgs"><img id="tight" alt="tight crop"><img id="wide" alt="wide crop"></div>
-<div id="coord"><span id="coordtxt"></span><button id="copy" onclick="copyCoord()" title="copy coordinates">&#128203;</button></div>
+<div id="banner" hidden></div>
+<div id="imgs">
+  <div class="view"><img id="tight" alt="tight crop"><svg id="tight_svg" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></div>
+  <div class="view"><img id="wide" alt="wide crop"><svg id="wide_svg" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></div>
+</div>
+<div id="legend" hidden>outlines from the verdict app now:
+  <i style="color:red"></i>under review
+  <i style="color:#3fd0ff"></i>RTS
+  <i style="color:#ffd400"></i>not reviewed yet
+  <i style="color:#a0a0a0"></i>false / unsure</div>
+<div id="coord"><span id="idtxt"></span> · <span id="coordtxt"></span><button id="copy" onclick="copyCoord()" title="copy coordinates">&#128203;</button></div>
 <div id="bar"><span id="status"></span> · <span id="campaign"></span></div>
 
 <script>
@@ -49,6 +72,30 @@ var PREFETCH = 5;          // items ahead to warm the browser cache
 var HEARTBEAT_MS = 60000;  // keep our claim alive while the batch is open
 
 var reviewer = null, authenticated = false;
+// The campaign's verdict vocabulary (GET /api/config), keyed 1, 2, 3, … in order.
+// The census is rts / false / unsure; the mining categorisation campaign is
+// asis / adjust / drop (data/mining.md §8).
+var VOCAB = [];
+var LABELS = {rts: 'RTS'};
+// Verdicts the positive re-visit app also writes back to the census on submit.
+var OVERRIDE_LABELS = {unsure: 'unsure → verdict app', false: 'no → verdict app'};
+
+async function loadConfig() {
+  var cfg = await (await fetch('/api/config')).json();
+  VOCAB = cfg.verdicts;
+  document.title = cfg.name;
+  document.getElementById('appname').textContent = cfg.name;
+  (cfg.census_overrides || []).forEach(function (v) { LABELS[v] = OVERRIDE_LABELS[v] || v; });
+  var box = document.getElementById('verdicts');
+  VOCAB.forEach(function (v, i) {
+    var b = document.createElement('button');
+    b.className = 'v-' + v;
+    b.onclick = function () { rate(v); };
+    b.innerHTML = (LABELS[v] || v) + ' <kbd>' + (i + 1) + '</kbd>';
+    box.appendChild(b);
+    box.appendChild(document.createTextNode(' '));
+  });
+}
 var batch = null, items = [], idx = 0, verdicts = {}, prefetched = [];
 
 // Behind IAP the server knows who this is from the signed assertion and
@@ -98,6 +145,7 @@ async function claimNext() {
 }
 
 async function start() {
+  await loadConfig();
   await identify();
   // An unsubmitted batch in localStorage outranks a new claim: never abandon
   // work that was rated but not yet sent.
@@ -117,6 +165,8 @@ async function start() {
 // --- rating ---------------------------------------------------------------
 // The outline is burned into the JPEG, so toggling swaps to a separately
 // rendered copy of the same imagery rather than hiding anything client-side.
+// An item that carries `outlines` (the positive re-visit app) is shown on the
+// plain crop with the outlines drawn over it, coloured by the census now.
 // Sticky across items and reloads: judging a whole batch unoutlined is a
 // deliberate mode, not a per-item peek.
 var outlineOn = localStorage.getItem('outline_off') !== '1';
@@ -127,14 +177,47 @@ function toggleOutline() {
   show();
 }
 
+// Grey first and the target last, so the polygon under review is never hidden.
+var DRAW_ORDER = {false: 0, unsure: 0, unreviewed: 1, rts: 2, target: 3};
+
+function drawOutlines(svgId, rings) {
+  var svg = document.getElementById(svgId);
+  svg.innerHTML = '';
+  if (!rings) return;
+  rings.slice().sort(function (a, b) {
+    return DRAW_ORDER[a.status] - DRAW_ORDER[b.status];
+  }).forEach(function (r) {
+    var pts = [];
+    for (var k = 0; k + 1 < r.pts.length; k += 2) pts.push(r.pts[k] + ',' + r.pts[k + 1]);
+    var el = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    el.setAttribute('points', pts.join(' '));
+    el.setAttribute('class', 'o-' + r.status);
+    svg.appendChild(el);
+  });
+}
+
+function imgUrls(f) {
+  if (f.outlines || !outlineOn) {
+    return [f.tight_plain_url || f.tight_url, f.wide_plain_url || f.wide_url];
+  }
+  return [f.tight_url, f.wide_url];
+}
+
 function show() {
   var f = items[idx];
-  document.getElementById('tight').src =
-      outlineOn ? f.tight_url : (f.tight_plain_url || f.tight_url);
-  document.getElementById('wide').src =
-      outlineOn ? f.wide_url : (f.wide_plain_url || f.wide_url);
+  var urls = imgUrls(f);
+  document.getElementById('tight').src = urls[0];
+  document.getElementById('wide').src = urls[1];
+  var drawn = f.outlines && outlineOn;
+  drawOutlines('tight_svg', drawn ? f.outlines.t : null);
+  drawOutlines('wide_svg', drawn ? f.outlines.w : null);
+  document.getElementById('legend').hidden = !drawn;
+  var banner = document.getElementById('banner');
+  banner.hidden = !('census_verdict' in f) || f.census_verdict === 'rts';
+  banner.textContent = 'The verdict app now says: ' + (f.census_verdict || 'not reviewed');
   // Polygon centroid as "lon, lat" (x, y), for looking the site up in another
   // basemap; the copy button puts the same text on the clipboard.
+  document.getElementById('idtxt').textContent = 'ID ' + f.rts_id;
   document.getElementById('coordtxt').textContent =
       f.lon.toFixed(5) + ', ' + f.lat.toFixed(5);
   document.getElementById('outline').textContent =
@@ -179,8 +262,7 @@ function prefetch() {
     prefetched[k] = true;
     // Warm whichever pair is actually on screen; the other set is fetched on
     // demand when the toggle flips (and cached from then on).
-    [outlineOn ? items[k].tight_url : items[k].tight_plain_url,
-     outlineOn ? items[k].wide_url : items[k].wide_plain_url]
+    imgUrls(items[k])
       .forEach(function (u) { if (u) { var im = new Image(); im.src = u; } });
   }
 }
@@ -234,9 +316,8 @@ async function refreshCampaign() {
 }
 
 document.addEventListener('keydown', function (e) {
-  if (e.key === '1') rate('rts');
-  else if (e.key === '2') rate('false');
-  else if (e.key === '3') rate('unsure');
+  var n = parseInt(e.key, 10);
+  if (n >= 1 && n <= VOCAB.length) rate(VOCAB[n - 1]);
   else if (e.key === 'ArrowLeft') nav(-1);
   else if (e.key === 'ArrowRight') nav(1);
   else if (e.key === 'o' || e.key === 'O') toggleOutline();

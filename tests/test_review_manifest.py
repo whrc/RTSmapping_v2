@@ -114,3 +114,37 @@ def test_duplicate_input_ids_are_rejected(attributes, tmp_path):
     dup.to_parquet(path, index=False)
     with pytest.raises(ValueError, match="duplicate rts_id"):
         build_manifest(str(path), batch_size=100, n_replicates=0)
+
+
+# --- other queues (data/mining.md §8, §10) ---------------------------------
+def test_order_col_ascending_cuts_batches_by_rank(attributes, tmp_path):
+    df = pd.read_parquet(attributes)
+    df["rank"] = np.random.default_rng(1).permutation(len(df))
+    path = tmp_path / "ranked.parquet"
+    df.to_parquet(path, index=False)
+    man = build_manifest(str(path), batch_size=100, n_replicates=0,
+                         order_col="rank", ascending=True)
+    rank = man.merge(df[["rts_id", "rank"]], on="rts_id").groupby("batch_id")["rank"]
+    lo, hi = rank.min().to_numpy(), rank.max().to_numpy()
+    assert lo[0] == 0 and (hi[:-1] < lo[1:]).all()
+
+
+def test_append_leaves_every_existing_row_unchanged(attributes, tmp_path):
+    """A growing queue: earlier batches, claims and verdicts stay valid."""
+    df = pd.read_parquet(attributes)
+    head = tmp_path / "head.parquet"
+    df.head(450).to_parquet(head, index=False)
+    first = build_manifest(str(head), batch_size=100, n_replicates=10)
+    grown = build_manifest(attributes, batch_size=100, n_replicates=10, existing=first)
+    pd.testing.assert_frame_equal(grown.head(len(first)), first)
+    cov = grown[~grown["injected"]]
+    assert cov["rts_id"].is_unique and set(cov["rts_id"]) == set(range(1, 1001))
+    new = grown.iloc[len(first):]
+    assert new["batch_id"].min() > first["batch_id"].max()
+    assert not new.duplicated(["batch_id", "rts_id"]).any()
+
+
+def test_append_with_nothing_new_returns_the_manifest_unchanged(attributes):
+    first = build_manifest(attributes, batch_size=100, n_replicates=10)
+    again = build_manifest(attributes, batch_size=100, n_replicates=10, existing=first)
+    pd.testing.assert_frame_equal(again, first)

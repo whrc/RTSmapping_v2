@@ -32,7 +32,7 @@ if "GOOGLE_APPLICATION_CREDENTIALS" not in os.environ:
 from data.dataset import RTSDataset, parse_extra_spec  # noqa: E402
 from data.sampler import BalancedBatchSampler  # noqa: E402
 from data.splits import (  # noqa: E402
-    get_tile_ids, load_metadata_multiroot, load_splits_yaml, load_tile_allowlist,
+    get_train_tile_ids, load_metadata_multiroot, load_splits_yaml, load_tile_allowlist,
 )
 from data.transforms import build_train_transforms  # noqa: E402
 from utils.config import load_config, resolve_path  # noqa: E402
@@ -103,7 +103,7 @@ def main() -> int:
     metadata, _ = load_metadata_multiroot(
         data_root, cfg["data"]["metadata_csv"], cfg["data"].get("additional_roots"))
     splits = load_splits_yaml(splits_path)
-    tile_ids = get_tile_ids("train", metadata, splits)
+    tile_ids = get_train_tile_ids(metadata, splits, cfg["data"].get("train_only_roots"))
     # Mirror scripts/train.py: an arm restricted by splits.tile_allowlist has EXTRA
     # dirs that only cover the allowlisted tiles, so validating the full split would
     # fail on files the run never reads.

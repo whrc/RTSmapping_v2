@@ -521,6 +521,11 @@ Re-scoring the census through `score_qc_ratings.py` yields the same tier × size
 produced, with Wilson intervals collapsing to near-zero width. `assign_rts_class` is untouched — the
 verified layer *adds* columns; it does not redefine the model-derived class rule.
 
+**Into training data.** `scripts/mine_select.py` reads the same verdict files with these merge rules
+and turns them into training tiles; before selecting anything it checks that every item of every
+batch with a verdict file has one coverage verdict, so its census equals `/api/progress`
+`items_done`. Rules: `data/mining.md`.
+
 ## 9. Progress reporting
 
 `GET /api/progress` and the merge report both state:
@@ -632,6 +637,37 @@ then `docker run`.
 The Cloud Run service stays deployed and IAP-fronted but unreachable. Both hosts read the same GCS
 state, so if the two bindings ever land, switching is just telling reviewers a different URL —
 claims, verdicts and progress carry over untouched.
+
+**A second campaign on the same VM.** The verdict vocabulary is a per-campaign setting:
+`REVIEW_VERDICTS` (comma-separated, in button order; default `rts,false,unsure`, the census) — the
+store validates against it and the rater builds its buttons and number keys from `/api/config`.
+`MINING_PREFIX=… scripts/deploy_review_vm.sh` adds a container `rts-mining` on port 8080 beside the
+census on 80: same image and crops, its own state prefix and manifest, vocabulary
+`asis,adjust,drop,unsure,false` (the mining categorisation campaign, `data/mining.md` §8). Its manifest grows
+with `build_review_manifest.py --append`; the app reads the manifest at start, so restart the
+container after an append (`docker restart rts-mining` on the VM). A redeploy resets the VM and
+pauses both campaigns for ~2 minutes.
+
+**Names.** `REVIEW_NAME` sets the name the page shows: the census on :80 is the **verdict app**, the
+categorisation on :8080 the **positive re-visit app**. Both pages print the polygon id beside its
+coordinates.
+
+**Census overrides.** With `CENSUS_PREFIX` and `CENSUS_MANIFEST` set (the deploy script sets them on
+:8080), the positive re-visit app can demote a census `rts`: its `unsure` and `false` ("no") buttons
+are written back to the census when the batch is submitted. The app's service account can create
+objects but not overwrite them, so the census batch files are never edited. Each submit adds one
+create-only file `verdicts/override_revisit_<batch>.jsonl` beside them, in the census record shape
+plus `override: true`, `previous_verdict` and `source`. Its `reviewed_at` is later, so the merge
+(§8: latest coverage verdict wins) and every reader of it take the override. Two readers handle
+them on purpose: the agreement sample pairs replicates with the original verdict, and
+`data.mining.census_parity` counts originals only. Census progress (done markers) does not change.
+
+**Live outlines.** The census crops have their neighbour outlines burned in, uncoloured by verdict.
+For the re-visit app, `scripts/build_revisit_outlines.py` writes the outline geometry of every crop
+to `<REVIEW_PREFIX>/outlines/<batch>.json`; the app adds each polygon's census verdict at the time it
+serves the batch, and the page draws them over the plain crop with a legend: under review red, `rts`
+cyan, not reviewed yet yellow, `false`/`unsure` thin grey. A batch without an outline file falls back
+to the burned-in crops. If a queued polygon is no longer census `rts`, the page shows a banner.
 
 ### 10.4 What this project's operators may grant
 
