@@ -210,3 +210,66 @@ def test_submit_rejects_an_incomplete_batch(store):
     with pytest.raises(ValueError, match="incomplete"):
         store.submit("ann", "b00000", {ids[0]: "rts"})
     assert store.progress()["batches_done"] == 0
+
+
+# --- census overrides (the positive re-visit app, data/mining.md §8) -------
+def _census(bucket) -> "CensusStatus":
+    """A census over ids 1–12 (batches c0, c1) that has rated 1–6 rts."""
+    from review.store import CensusStatus
+
+    bucket.blob("census/review/verdicts/c0.jsonl").upload_from_string("\n".join(
+        json.dumps({"rts_id": i, "verdict": "rts", "reviewer": "cy", "batch_id": "c0",
+                    "injected": False, "reviewed_at": 1.0}) for i in range(1, 7)))
+    man = pd.DataFrame({"rts_id": range(1, 13), "batch_id": ["c0"] * 6 + ["c1"] * 6,
+                        "injected": False})
+    return CensusStatus(bucket, "census/review", man)
+
+
+def test_census_status_reads_the_latest_coverage_verdict():
+    bucket = _FakeBucket()
+    census = _census(bucket)
+    census.refresh()
+    assert census.verdict(1) == "rts" and census.verdict(7) is None
+    bucket.blob("census/review/verdicts/c1.jsonl").upload_from_string(
+        json.dumps({"rts_id": 7, "verdict": "false", "reviewer": "cy", "batch_id": "c1",
+                    "injected": False, "reviewed_at": 2.0}) + "\n" +
+        json.dumps({"rts_id": 1, "verdict": "false", "reviewer": "dee", "batch_id": "c1",
+                    "injected": True, "reviewed_at": 3.0}))
+    census.refresh()
+    assert census.verdict(7) == "false"
+    assert census.verdict(1) == "rts"  # a replicate never changes the census verdict
+
+
+def test_revisit_submit_writes_census_overrides_once():
+    bucket = _FakeBucket()
+    census = _census(bucket)
+    s = ReviewStore(bucket, _manifest(), "campaign/review", "campaign/crops",
+                    verdicts=("asis", "adjust", "drop", "unsure", "false"), census=census)
+    assert s.census_overrides() == ("unsure", "false")
+    assert s.submit("ann", "b00000", {1: "false", 2: "asis", 3: "asis", 4: "unsure"})
+    key = "census/review/verdicts/override_revisit_b00000.jsonl"
+    rows = [json.loads(ln) for ln in bucket.blob(key).download_as_text().splitlines()]
+    assert [(r["rts_id"], r["verdict"], r["previous_verdict"], r["batch_id"]) for r in rows] == \
+        [(1, "false", "rts", "c0"), (4, "unsure", "rts", "c0")]
+    assert all(r["override"] and not r["injected"] for r in rows)
+    assert census.verdict(1) == "false"
+    # A retry after a failure between the two writes keeps the first file.
+    census.write_overrides("ann", "b00000", {1: "unsure"})
+    assert bucket.blob(key).download_as_text().count("\n") == 1
+
+
+def test_a_campaign_without_a_census_writes_no_override():
+    bucket = _FakeBucket()
+    s = ReviewStore(bucket, _manifest(), "campaign/review", "campaign/crops",
+                    verdicts=("asis", "adjust", "drop", "unsure", "false"))
+    assert s.census_overrides() == ()
+    s.submit("ann", "b00000", {i: "false" for i in (1, 2, 3, 4)})
+    assert not [b for b in bucket.list_blobs(prefix="census/")]
+
+
+def test_an_override_for_an_id_the_census_lacks_is_refused():
+    census = _census(_FakeBucket())
+    with pytest.raises(ValueError, match="not in the census"):
+        census.write_overrides("ann", "b00000", {99: "false"})
+    with pytest.raises(ValueError, match="not a census override"):
+        census.write_overrides("ann", "b00000", {1: "rts"})

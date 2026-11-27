@@ -26,6 +26,14 @@ Configuration is entirely environment (Cloud Run env vars / Space secrets):
     REVIEW_MANIFEST     gs:// URI of manifest.parquet
     REVIEW_VERDICTS     optional; the campaign's verdict vocabulary, comma-separated
                         and in button order (default rts,false,unsure — the census)
+    REVIEW_NAME         optional; the name the page shows (default "RTS review
+                        campaign"). The census runs as "Verdict app", the mining
+                        categorisation as "Positive re-visit app".
+    CENSUS_PREFIX       optional; the census state prefix this campaign writes
+                        back to. With CENSUS_MANIFEST, a submitted unsure / false
+                        becomes a census override, and the outlines are coloured
+                        by census verdict (data/mining.md §8).
+    CENSUS_MANIFEST     gs:// URI of the census manifest.parquet
     IAP_AUDIENCE        optional; the IAP JWT audience to require
     REVIEW_BILLING_PROJECT  required while the bucket is Requester Pays (enabled
                         2026-10-28): the project billed for every read/write.
@@ -51,10 +59,11 @@ from pathlib import Path
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from review.store import STALE_AFTER_S, VERDICTS, ReviewStore
+from review.store import STALE_AFTER_S, VERDICTS, CensusStatus, ReviewStore
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +76,7 @@ CROP_CACHE_CONTROL = "private, max-age=86400"
 CROP_VERSION = 3  # 3: 2026-09 re-chip — dark ground no longer striped as NO IMAGERY
 #                 2: 2026-09 re-render — full context + neighbour outlines
 STATIC = Path(__file__).parent / "static"
+DEFAULT_NAME = "RTS review campaign"
 
 _store: ReviewStore | None = None
 _bucket = None
@@ -161,8 +171,14 @@ async def _lifespan(_: FastAPI):
     manifest = _read_manifest(os.environ["REVIEW_MANIFEST"])
     vocabulary = os.environ.get("REVIEW_VERDICTS")
     verdicts = tuple(v.strip() for v in vocabulary.split(",")) if vocabulary else VERDICTS
+    census = None
+    if os.environ.get("CENSUS_PREFIX"):
+        census = CensusStatus(_bucket, os.environ["CENSUS_PREFIX"],
+                              _read_manifest(os.environ["CENSUS_MANIFEST"]))
+        census.refresh()
+        _check_all_census_rts(manifest, census)
     _store = ReviewStore(_bucket, manifest, os.environ["REVIEW_PREFIX"],
-                         os.environ["REVIEW_CROP_PREFIX"], verdicts)
+                         os.environ["REVIEW_CROP_PREFIX"], verdicts, census)
     logger.info("campaign loaded: %d items in %d batches, verdicts %s",
                 len(manifest), len(_store.batch_ids), ",".join(verdicts))
     _check_claim_permissions(_store)
@@ -170,6 +186,24 @@ async def _lifespan(_: FastAPI):
 
 
 app = FastAPI(title="RTS review campaign", lifespan=_lifespan)
+# A batch's outlines are a few MB of coordinates; they compress well.
+app.add_middleware(GZipMiddleware, minimum_size=4096)
+
+
+def _check_all_census_rts(manifest: pd.DataFrame, census: CensusStatus) -> None:
+    """Log any queued polygon that is not census `rts` at start-up.
+
+    The re-visit queue is built from census `rts` only (data/mining.md §6). An
+    item can stop being `rts` only by an override, and the page then shows a
+    banner for it, so this is a log line, not a failure.
+    """
+    ids = manifest["rts_id"].astype(int).unique()
+    other = [i for i in ids if census.verdict(i) != "rts"]
+    if other:
+        logger.warning("%d of %d queued polygons are not census rts now "
+                       "(first: %s)", len(other), len(ids), other[:5])
+    else:
+        logger.info("all %d queued polygons are census rts", len(ids))
 
 
 def _crop_url(key: str) -> str:
@@ -267,8 +301,14 @@ def index() -> FileResponse:
 
 @app.get("/api/config")
 def config() -> dict:
-    """The campaign's verdict vocabulary, in button order; the rater builds its buttons from it."""
-    return {"verdicts": list(_store.verdicts)}
+    """The campaign's name and verdict vocabulary; the rater builds its buttons from it.
+
+    ``census_overrides`` lists the verdicts that are also written back to the
+    census on submit (empty unless the campaign has a census).
+    """
+    return {"name": os.environ.get("REVIEW_NAME") or DEFAULT_NAME,
+            "verdicts": list(_store.verdicts),
+            "census_overrides": list(_store.census_overrides())}
 
 
 @app.get("/api/me")
@@ -288,6 +328,11 @@ def me(request: Request, reviewer: str | None = None) -> dict:
 
 
 def _items_with_urls(batch_id: str) -> list[dict]:
+    census = _store.census
+    outlines = None
+    if census is not None:
+        census.refresh()
+        outlines = _store.batch_outlines(batch_id)
     items = []
     for it in _store.batch_items(batch_id):
         it = dict(it)
@@ -295,8 +340,26 @@ def _items_with_urls(batch_id: str) -> list[dict]:
         it["wide_url"] = _crop_url(it.pop("wide_key"))
         it["tight_plain_url"] = _crop_url(it.pop("tight_plain_key"))
         it["wide_plain_url"] = _crop_url(it.pop("wide_plain_key"))
+        if census is not None:
+            it["census_verdict"] = census.verdict(it["rts_id"])
+            if outlines and str(it["rts_id"]) in outlines:
+                it["outlines"] = _with_status(it["rts_id"],
+                                              outlines[str(it["rts_id"])], census)
         items.append(it)
     return items
+
+
+def _with_status(rts_id: int, views: dict, census: CensusStatus) -> dict:
+    """Tag every outline of one item with what the page colours it by.
+
+    ``target`` for the polygon under review; otherwise its census verdict now
+    (``rts`` / ``false`` / ``unsure``), or ``unreviewed``.
+    """
+    return {view: [{"id": pid, "pts": pts,
+                    "status": "target" if pid == rts_id
+                    else (census.verdict(pid) or "unreviewed")}
+                   for pid, pts in rings]
+            for view, rings in views.items()}
 
 
 @app.get("/api/next")

@@ -116,13 +116,19 @@ The overlap goes to `cross_check.csv`:
 
 ## 8. Categorisation and adjustment
 
-- **Campaign.** A second review campaign on the same VM (port 8080 beside the census on 80), items =
-  the queued TP polygons, crops = the census crops already rendered. Vocabulary `asis,adjust,drop`
-  (`REVIEW_VERDICTS`, see `post-inference/review_campaign.md` §10.3).
+- **Campaign.** The **positive re-visit app**: a second review campaign on the same VM (port 8080
+  beside the census, the verdict app, on 80), items = the queued TP polygons, crops = the census crops
+  already rendered. Vocabulary `asis,adjust,drop,unsure,false` (`REVIEW_VERDICTS`, see
+  `post-inference/review_campaign.md` §10.3).
   - *asis*: the red outline is an acceptable label.
   - *adjust*: an RTS whose outline is wrong enough to redraw (merges slumps, includes a lake or a long
     debris tongue, misses the floor).
   - *drop*: unusable.
+  - *unsure* and *no* (`false`): the census `rts` was wrong. On submit these are written back to the
+    census as overrides (review_campaign.md §10.3), so the polygon is labelled from its new census
+    status (§5: 255 or 0); its categorisation verdict is then not used.
+- **Outlines.** The page draws every candidate outline over the plain crop, coloured by its census
+  verdict now, from `scripts/build_revisit_outlines.py`. Re-run it after each `--append` (§13).
 - **Adjustment is optional and done in ArcGIS.** Staging writes `adjust_list.gpkg` (every *adjust*
   polygon not yet edited: `rts_id`, region, queue rank, window). Edits come back as `adjusted.gpkg`
   (`rts_id`, `value` ∈ {1, 255}, geometry) and are checked for valid geometry, values and containment
@@ -150,6 +156,9 @@ Aleutian Islands, `none`) needs no entry.
 - Done census batches never change, so snapshots only grow.
 - A negative window holds no unreviewed polygon, so no later verdict can land inside it.
 - In a positive tile an unreviewed polygon is 255, so a later verdict can only turn ignore into a label.
+- A census override (§8) only turns `rts` into `unsure` or `false`. A negative window holds no `rts`,
+  so it is never touched; a positive window's labels are recomputed at the next selection, and a
+  window left with under 10 px of 1 is not staged.
 
 So selection takes the previous plan as input: accepted windows stay fixed (`Tile_ID`s stable), new
 seeds get new windows that avoid them, and every window's labels are recomputed from the current
@@ -214,6 +223,9 @@ gcloud storage rsync --billing-project abruptthawmapping /outputs/mining/D4.0/pl
 python scripts/build_review_manifest.py --attributes /outputs/mining/D4.0/plan_<date>/queue.parquet \
     --out manifest.parquet --order-col rank --ascending --n-replicates <5 % of new items> [--append]
 gcloud storage cp --billing-project abruptthawmapping manifest.parquet <config categorise.manifest>
+python scripts/build_revisit_outlines.py --config configs/mining/D4.0.yaml --out /outputs/mining/D4.0/outlines
+gcloud storage rsync --billing-project abruptthawmapping /outputs/mining/D4.0/outlines \
+    gs://rts-arctic-usw1/<config categorise.prefix>/outlines
 MINING_PREFIX=inference/2025q3_south/mining/D4.0/categorise scripts/deploy_review_vm.sh
 #   after a later --append: `docker restart rts-mining` on the VM (the app reads the manifest at start)
 

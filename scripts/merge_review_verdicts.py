@@ -7,7 +7,10 @@ verdict and are excluded from the verified cut, so the product is honest at any
 stopping point.
 
 Verdict precedence: an item's **coverage** verdict is authoritative; an
-injected replicate contributes only to the inter-rater agreement sample.
+injected replicate contributes only to the inter-rater agreement sample. A
+census **override** (``"override": true``, written by the positive re-visit app,
+`data/mining.md` §8) is a later coverage verdict, so it wins; the agreement
+sample still pairs replicates with the original coverage verdict.
 
 Outputs (into --out-dir):
     review_verdicts.csv          rts_id, qc_verdict — shaped like qc_ratings.csv
@@ -72,6 +75,13 @@ def read_verdicts(location: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def is_override(verdicts: pd.DataFrame) -> pd.Series:
+    """True on the census overrides written by the positive re-visit app."""
+    if "override" not in verdicts:
+        return pd.Series(False, index=verdicts.index)
+    return verdicts["override"].eq(True)
+
+
 # --------------------------------------------------------------------------
 # agreement
 # --------------------------------------------------------------------------
@@ -90,7 +100,9 @@ def replicate_pairs(verdicts: pd.DataFrame) -> pd.DataFrame:
     """Pair each injected replicate with its coverage verdict for the same id."""
     # Deduplicate first: joining on a non-unique index would multiply rows and
     # silently inflate the agreement sample.
-    cov = (verdicts[~verdicts["injected"]].sort_values("reviewed_at")
+    # Overrides are left out: kappa measures two reviewers' first looks.
+    original = verdicts[~verdicts["injected"] & ~is_override(verdicts)]
+    cov = (original.sort_values("reviewed_at")
            .drop_duplicates("rts_id", keep="last").set_index("rts_id"))
     rep = verdicts[verdicts["injected"]]
     joined = rep.join(cov[["verdict", "reviewer"]], on="rts_id",
@@ -127,7 +139,7 @@ def merge_verdicts(verdicts: pd.DataFrame,
                          f"{sorted(stray)[:5]} ({len(stray)} total)")
 
     cov = verdicts[~verdicts["injected"]].sort_values("reviewed_at")
-    dupes = cov["rts_id"].duplicated().sum()
+    dupes = cov.loc[~is_override(cov), "rts_id"].duplicated().sum()
     if dupes:
         logger.warning("%d polygons carry more than one coverage verdict; "
                        "keeping the latest", dupes)

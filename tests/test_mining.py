@@ -295,3 +295,17 @@ def test_census_parity_requires_one_coverage_verdict_per_item_of_every_done_batc
     assert report["verdicts"] == {"rts": 2, "false": 1, "unsure": 1}
     with pytest.raises(ValueError, match="b1"):
         mn.census_parity(manifest, full.drop(index=3))
+
+
+def test_census_parity_accepts_an_override_and_counts_its_verdict():
+    """A census override (§8) is a second coverage record by design, not a duplicate."""
+    manifest = pd.DataFrame({"rts_id": [1, 2], "batch_id": ["b0", "b0"], "injected": False})
+    base = pd.DataFrame({"rts_id": [1, 2], "batch_id": ["b0", "b0"], "injected": False,
+                         "verdict": ["rts", "rts"], "reviewed_at": [1.0, 1.0]})
+    over = pd.DataFrame({"rts_id": [1], "batch_id": ["b0"], "injected": False,
+                         "verdict": ["false"], "reviewed_at": [2.0], "override": [True]})
+    before = mn.census_parity(manifest, base)
+    after = mn.census_parity(manifest, pd.concat([base, over], ignore_index=True))
+    assert after["items_done"] == 2
+    assert after["verdicts"] == {"rts": 1, "false": 1}
+    assert after["snapshot"] != before["snapshot"]

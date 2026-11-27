@@ -411,15 +411,22 @@ def census_parity(manifest: pd.DataFrame, verdicts: pd.DataFrame) -> dict:
     batches = sorted(verdicts["batch_id"].unique())
     cov_m = manifest[~manifest["injected"].astype(bool) & manifest["batch_id"].isin(batches)]
     cov_v = verdicts[~verdicts["injected"].astype(bool)]
-    n = cov_v.groupby("rts_id").size()
+    # A census override (the positive re-visit app, §8) is a second coverage record by design;
+    # parity counts the originals, and the snapshot hash includes the overrides.
+    override = (cov_v["override"].eq(True) if "override" in cov_v
+                else pd.Series(False, index=cov_v.index))
+    n = cov_v[~override].groupby("rts_id").size()
     seen = cov_m["rts_id"].map(n).fillna(0)
     bad = sorted(cov_m.loc[seen != 1, "batch_id"].unique())
     if bad:
         raise ValueError(f"census coverage incomplete or duplicated in batches {bad[:10]}")
-    records = cov_v.sort_values(["batch_id", "rts_id"])[["batch_id", "rts_id", "verdict"]]
+    keys = ["batch_id", "rts_id"] + (["reviewed_at"] if "reviewed_at" in cov_v else [])
+    ordered = cov_v.sort_values(keys, kind="stable")
+    records = ordered[["batch_id", "rts_id", "verdict"]]
+    latest = ordered.drop_duplicates("rts_id", keep="last")
     return {
         "batches": batches,
         "items_done": int(len(cov_m)),
-        "verdicts": {k: int(v) for k, v in cov_v["verdict"].value_counts().items()},
+        "verdicts": {k: int(v) for k, v in latest["verdict"].value_counts().items()},
         "snapshot": hashlib.sha256(records.to_csv(index=False).encode()).hexdigest()[:16],
     }

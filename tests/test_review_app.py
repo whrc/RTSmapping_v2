@@ -208,13 +208,15 @@ def test_progress_tracks_submissions(client):
 
 
 def test_config_reports_the_census_vocabulary_by_default(client):
-    assert client.get("/api/config").json() == {"verdicts": ["rts", "false", "unsure"]}
+    assert client.get("/api/config").json() == {
+        "name": "RTS review campaign", "verdicts": ["rts", "false", "unsure"],
+        "census_overrides": []}
 
 
 @pytest.mark.parametrize("client", ["asis,adjust,drop"], indirect=True)
 def test_a_campaign_vocabulary_comes_from_the_environment(client):
     """A second campaign on the same VM (data/mining.md §8) runs with its own buttons."""
-    assert client.get("/api/config").json() == {"verdicts": ["asis", "adjust", "drop"]}
+    assert client.get("/api/config").json()["verdicts"] == ["asis", "adjust", "drop"]
     claimed = client.get("/api/next", params={"reviewer": "ann"}).json()
     ids = [str(i["rts_id"]) for i in claimed["items"]]
     bad = client.post("/api/batch", json={"reviewer": "ann", "batch_id": claimed["batch_id"],
@@ -231,7 +233,118 @@ def test_index_serves_the_rater(client):
     assert "RTS review campaign" in r.text
     assert 'id="coord"' in r.text  # printed centroid under the crops
     assert 'id="copy"' in r.text   # and its copy button
+    assert 'id="idtxt"' in r.text  # the polygon id beside the coordinates
     assert "/api/config" in r.text  # buttons come from the campaign's vocabulary
+    assert 'id="legend"' in r.text  # colour key of the re-visit outlines
+
+
+# --- the positive re-visit app (data/mining.md §8) ------------------------
+REVISIT_VOCAB = "asis,adjust,drop,unsure,false"
+
+
+@pytest.fixture
+def revisit(tmp_path, monkeypatch):
+    """The re-visit app over the 3-batch manifest, writing back to a census.
+
+    The census covers ids 1–12 in batches c0/c1 and has rated 1–6 `rts` so far.
+    Batch b00000 (ids 1–4) has an outline file; the others do not.
+    """
+    import json
+
+    import pandas as pd
+
+    bucket = _CropBucket()
+    manifest = tmp_path / "manifest.parquet"
+    _manifest().to_parquet(manifest, index=False)
+    census = tmp_path / "census.parquet"
+    pd.DataFrame({"rts_id": range(1, 13), "batch_id": ["c0"] * 6 + ["c1"] * 6,
+                  "injected": False}).to_parquet(census, index=False)
+    bucket.blob("census/review/verdicts/c0.jsonl").upload_from_string("\n".join(
+        json.dumps({"rts_id": i, "verdict": "rts", "reviewer": "cy", "batch_id": "c0",
+                    "injected": False, "reviewed_at": 1.0}) for i in range(1, 7)))
+    ring = [0.4, 0.4, 0.6, 0.4, 0.6, 0.6, 0.4, 0.4]
+    bucket.blob("campaign/review/outlines/b00000.json").upload_from_string(json.dumps(
+        {str(i): {"t": [[i, ring], [i + 1, ring], [9, ring]], "w": [[i, ring]]}
+         for i in range(1, 5)}))
+
+    monkeypatch.setenv("REVIEW_VERDICTS", REVISIT_VOCAB)
+    monkeypatch.setenv("REVIEW_NAME", "Positive re-visit app")
+    monkeypatch.setenv("CENSUS_PREFIX", "census/review")
+    monkeypatch.setenv("CENSUS_MANIFEST", str(census))
+    monkeypatch.setenv("REVIEW_BUCKET", "fake")
+    monkeypatch.setenv("REVIEW_PREFIX", "campaign/review")
+    monkeypatch.setenv("REVIEW_CROP_PREFIX", "campaign/crops")
+    monkeypatch.setenv("REVIEW_MANIFEST", str(manifest))
+
+    import review.app as app_mod
+    monkeypatch.setattr(app_mod, "_connect", lambda: bucket)
+    with TestClient(app_mod.app) as c:
+        yield c, bucket
+
+
+def test_revisit_config_names_the_app_and_its_census_overrides(revisit):
+    client, _ = revisit
+    assert client.get("/api/config").json() == {
+        "name": "Positive re-visit app", "verdicts": REVISIT_VOCAB.split(","),
+        "census_overrides": ["unsure", "false"]}
+
+
+def test_revisit_items_carry_outlines_coloured_by_the_census_now(revisit):
+    client, _ = revisit
+    items = client.get("/api/next", params={"reviewer": "ann"}).json()["items"]
+    first = next(i for i in items if i["rts_id"] == 1)
+    assert first["census_verdict"] == "rts"
+    assert [(o["id"], o["status"]) for o in first["outlines"]["t"]] == \
+        [(1, "target"), (2, "rts"), (9, "unreviewed")]
+    assert first["outlines"]["t"][0]["pts"] == [0.4, 0.4, 0.6, 0.4, 0.6, 0.6, 0.4, 0.4]
+
+
+def test_a_batch_without_an_outline_file_has_no_outlines(revisit):
+    client, _ = revisit
+    client.get("/api/next", params={"reviewer": "ann"})
+    items = client.get("/api/next", params={"reviewer": "bob"}).json()["items"]
+    assert items and all("outlines" not in i for i in items)
+    assert {i["rts_id"]: i["census_verdict"] for i in items} == \
+        {5: "rts", 6: "rts", 7: None, 8: None}
+
+
+def test_revisit_unsure_and_no_overwrite_the_census_on_submit(revisit):
+    """The census readers keep the latest coverage verdict, so the override wins."""
+    import json
+
+    from scripts.merge_review_verdicts import merge_verdicts
+
+    client, bucket = revisit
+    claimed = client.get("/api/next", params={"reviewer": "ann"}).json()
+    verdicts = {"1": "false", "2": "unsure", "3": "asis", "4": "drop"}
+    r = client.post("/api/batch", json={"reviewer": "ann", "batch_id": claimed["batch_id"],
+                                        "verdicts": verdicts})
+    assert r.json() == {"written": True}
+
+    lines = [json.loads(ln) for ln in bucket.blob(
+        "census/review/verdicts/override_revisit_b00000.jsonl").download_as_text().splitlines()]
+    assert [(d["rts_id"], d["verdict"], d["batch_id"], d["previous_verdict"], d["override"])
+            for d in lines] == [(1, "false", "c0", "rts", True), (2, "unsure", "c0", "rts", True)]
+
+    raw = _census_records(bucket)
+    merged = merge_verdicts(raw, raw[["rts_id"]]).set_index("rts_id")["qc_verdict"]
+    assert merged[1] == "false" and merged[2] == "unsure" and merged[3] == "rts"
+
+    # The re-visit batch's own record keeps all four verdicts.
+    import review.app as app_mod
+    own = app_mod._store.read_verdicts().set_index("rts_id")["verdict"].to_dict()
+    assert own == {1: "false", 2: "unsure", 3: "asis", 4: "drop"}
+
+
+def _census_records(bucket):
+    """Every record of the census verdict files in the fake bucket, as `read_verdicts` returns them."""
+    import json
+
+    import pandas as pd
+
+    rows = [json.loads(ln) for b in bucket.list_blobs(prefix="census/review/verdicts/")
+            for ln in b.download_as_text().splitlines() if ln.strip()]
+    return pd.DataFrame(rows)
 
 
 # --- reviewer identity ----------------------------------------------------

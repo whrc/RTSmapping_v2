@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 # reads it from REVIEW_VERDICTS.
 VERDICTS = ("rts", "false", "unsure")
 
+# Census verdicts another campaign may write back to the census. The positive
+# re-visit app (data/mining.md §8) can demote a census `rts` to one of these.
+OVERRIDES = ("unsure", "false")
+
 # How long a claimed batch stays claimed, in SECONDS, measured from the last
 # heartbeat (`inference.claim.ClaimStore.reclaim_if_stale`).
 #
@@ -56,12 +60,17 @@ class ReviewStore:
             ``"inference/2025q3_south/review"``.
         crop_prefix: key prefix of the rendered crop archive.
         verdicts: the campaign's verdict vocabulary, in button order.
+        census: the census this campaign writes back to, or None. When set,
+            a submitted verdict in :data:`OVERRIDES` also becomes a census
+            override (:meth:`CensusStatus.write_overrides`).
     """
 
     def __init__(self, bucket, manifest: pd.DataFrame, base_prefix: str,
-                 crop_prefix: str, verdicts: tuple[str, ...] = VERDICTS) -> None:
+                 crop_prefix: str, verdicts: tuple[str, ...] = VERDICTS,
+                 census: Optional["CensusStatus"] = None) -> None:
         self.bucket = bucket
         self.verdicts = tuple(verdicts)
+        self.census = census
         self.manifest = manifest
         self.base = base_prefix.strip("/")
         self.crop_prefix = crop_prefix.strip("/")
@@ -117,6 +126,27 @@ class ReviewStore:
             "wide_plain_key": f"{self.crop_prefix}/{int(r.rts_id)}_w_plain.jpg",
         } for r in grp.itertuples()]
 
+    def batch_outlines(self, batch_id: str) -> Optional[dict]:
+        """The batch's outline file (`scripts/build_revisit_outlines.py`), or None.
+
+        ``{rts_id: {"t": [[id, [x0, y0, x1, y1, …]], …], "w": […]}}`` with
+        rings in 0–1 crop coordinates, y down.
+        """
+        from google.api_core.exceptions import NotFound
+
+        try:
+            text = self.bucket.blob(f"{self.base}/outlines/{batch_id}.json"
+                                    ).download_as_text()
+        except NotFound:
+            return None
+        return json.loads(text)
+
+    def census_overrides(self) -> tuple[str, ...]:
+        """Verdicts of this campaign that are written back to the census."""
+        if self.census is None:
+            return ()
+        return tuple(v for v in self.verdicts if v in OVERRIDES)
+
     # --- verdicts ---------------------------------------------------------
     def _verdict_key(self, batch_id: str) -> str:
         return f"{self.base}/verdicts/{batch_id}.jsonl"
@@ -162,6 +192,13 @@ class ReviewStore:
         bad = {v for v in verdicts.values() if v not in self.verdicts}
         if bad:
             raise ValueError(f"invalid verdicts: {sorted(bad)}")
+
+        # Census first: if this fails, the batch is not done and a retry
+        # writes both. A retry after it succeeded finds the file and moves on.
+        changes = {i: v for i, v in verdicts.items()
+                   if v in self.census_overrides()}
+        if changes:
+            self.census.write_overrides(reviewer, batch_id, changes)
 
         injected = set(self._by_batch[batch_id]
                        .loc[lambda d: d["injected"], "rts_id"].astype(int))
@@ -227,3 +264,98 @@ class ReviewStore:
             "area_km2_total": float(cov["area_m2"].sum() / 1e6),
             "area_km2_done": float(done_cov["area_m2"].sum() / 1e6),
         }
+
+
+class CensusStatus:
+    """The census's current verdict per polygon, as another campaign sees it.
+
+    Reads the census's ``verdicts/*.jsonl`` the way
+    `scripts/merge_review_verdicts.py` pools them: replicates ignored, and the
+    latest coverage verdict wins — so an override written here wins too. Every
+    file under that prefix is written once and never changed (the app's
+    service account can create objects but not overwrite them), so
+    :meth:`refresh` downloads only files it has not seen.
+
+    Args:
+        bucket: the bucket holding the census.
+        census_prefix: the census's state prefix, e.g.
+            ``"inference/2025q3_south/review"``.
+        census_manifest: the census manifest, to look up each polygon's batch.
+    """
+
+    def __init__(self, bucket, census_prefix: str,
+                 census_manifest: pd.DataFrame) -> None:
+        self.bucket = bucket
+        self.prefix = f"{census_prefix.strip('/')}/verdicts/"
+        cov = census_manifest[~census_manifest["injected"].astype(bool)]
+        self.batch_of = dict(zip(cov["rts_id"].astype(int), cov["batch_id"]))
+        self._seen: set[str] = set()
+        self._latest: dict[int, tuple[float, str]] = {}
+
+    def refresh(self) -> None:
+        """Read any census verdict file that has appeared since the last call."""
+        for blob in self.bucket.list_blobs(prefix=self.prefix):
+            if blob.name in self._seen or not blob.name.endswith(".jsonl"):
+                continue
+            for line in blob.download_as_text().splitlines():
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                if rec.get("injected"):
+                    continue
+                i, t = int(rec["rts_id"]), float(rec["reviewed_at"])
+                if i not in self._latest or t >= self._latest[i][0]:
+                    self._latest[i] = (t, rec["verdict"])
+            self._seen.add(blob.name)
+
+    def verdict(self, rts_id: int) -> Optional[str]:
+        """The polygon's census verdict, or None if it is not reviewed yet."""
+        hit = self._latest.get(int(rts_id))
+        return hit[1] if hit else None
+
+    def write_overrides(self, reviewer: str, source_batch: str,
+                        changes: dict[int, str]) -> None:
+        """Write census verdicts that replace the current ones.
+
+        One create-only file, ``verdicts/override_revisit_<batch>.jsonl``, in the
+        census record shape plus ``override``, ``previous_verdict`` and
+        ``source``. A later ``reviewed_at`` is what makes it win in every
+        reader. If the file exists already (a retried submit), it is kept.
+
+        Args:
+            reviewer: who decided.
+            source_batch: the batch of the campaign that decided.
+            changes: ``{rts_id: verdict}``, verdicts in :data:`OVERRIDES`.
+
+        Raises:
+            ValueError: on an id the census does not cover, or a bad verdict.
+        """
+        from google.api_core.exceptions import PreconditionFailed
+
+        unknown = sorted(set(map(int, changes)) - set(self.batch_of))
+        if unknown:
+            raise ValueError(f"ids not in the census: {unknown[:5]}")
+        bad = {v for v in changes.values() if v not in OVERRIDES}
+        if bad:
+            raise ValueError(f"not a census override: {sorted(bad)}")
+        self.refresh()
+        now = time.time()
+        lines = [json.dumps({
+            "rts_id": int(i), "verdict": v, "reviewer": reviewer,
+            "batch_id": self.batch_of[int(i)], "injected": False,
+            "reviewed_at": now, "override": True,
+            "previous_verdict": self.verdict(i),
+            "source": f"positive-revisit/{source_batch}",
+        }) for i, v in sorted(changes.items())]
+        key = f"{self.prefix}override_revisit_{source_batch}.jsonl"
+        try:
+            self.bucket.blob(key).upload_from_string("\n".join(lines),
+                                                     if_generation_match=0)
+        except PreconditionFailed:
+            logger.warning("%s exists already — keeping it", key)
+            return
+        for i, v in changes.items():
+            self._latest[int(i)] = (now, v)
+        self._seen.add(key)
+        logger.info("reviewer %s overrode %d census verdicts from %s",
+                    reviewer, len(changes), source_batch)

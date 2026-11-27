@@ -21,8 +21,10 @@
 #
 # A second campaign can run beside the census on the same VM: set MINING_PREFIX
 # and the startup script also runs `rts-mining` on port 8080 — same image, same
-# crops, its own state prefix and manifest, verdicts asis/adjust/drop
-# (data/mining.md §8). The app keeps all state in GCS and an e2-small serves one
+# crops, its own state prefix and manifest, verdicts asis/adjust/drop plus
+# unsure/false, which also overwrite the census verdict (data/mining.md §8). The
+# census runs as "Verdict app", the second campaign as "Positive re-visit app".
+# The app keeps all state in GCS and an e2-small serves one
 # ~30 KB crop at a time, so nothing calls for a second VM. A redeploy resets the
 # VM: both campaigns pause for ~2 minutes; unsent verdicts wait in each
 # reviewer's browser.
@@ -43,7 +45,7 @@ MANIFEST="${REVIEW_MANIFEST:-gs://$BUCKET/$PREFIX/manifest.parquet}"
 IMAGE="rts-review:vm"
 MINING_PREFIX="${MINING_PREFIX:-}"            # empty = census only
 MINING_MANIFEST="${MINING_MANIFEST:-gs://$BUCKET/$MINING_PREFIX/manifest.parquet}"
-MINING_VERDICTS="${MINING_VERDICTS:-asis,adjust,drop}"
+MINING_VERDICTS="${MINING_VERDICTS:-asis,adjust,drop,unsure,false}"
 TARBALL="inference/2025q3_south/internal/deploy/rts-review.tar.gz"
 SA="rts-review-app@$PROJECT.iam.gserviceaccount.com"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -119,6 +121,7 @@ docker run -d --restart always --name rts-review -p 80:8080 \
   -e REVIEW_PREFIX=$PREFIX \
   -e REVIEW_CROP_PREFIX=$CROPS \
   -e REVIEW_MANIFEST=$MANIFEST \
+  -e "REVIEW_NAME=Verdict app" \
   $IMAGE
 EOF
 if [ -n "$MINING_PREFIX" ]; then
@@ -132,6 +135,9 @@ docker run -d --restart always --name rts-mining -p 8080:8080 \
   -e REVIEW_CROP_PREFIX=$CROPS \
   -e REVIEW_MANIFEST=$MINING_MANIFEST \
   -e REVIEW_VERDICTS=$MINING_VERDICTS \
+  -e "REVIEW_NAME=Positive re-visit app" \
+  -e CENSUS_PREFIX=$PREFIX \
+  -e CENSUS_MANIFEST=$MANIFEST \
   $IMAGE
 EOF
 fi

@@ -1212,6 +1212,10 @@ and the `no_imagery.csv` sweep remain unasserted.
 | `test_batch_items_are_in_presentation_order_with_crop_keys` | shuffled order preserved; all four crop keys (outlined + plain) derived from the prefix | real |
 | `test_headline_counts_only_a_contiguous_prefix` | finishing a later batch does not inflate the headline claim | real — the product's honesty guard |
 | `test_progress_counts_coverage_items_not_injected_ones` | injected items excluded from coverage totals | real |
+| `test_census_status_reads_the_latest_coverage_verdict` | `CensusStatus` reads new census files on refresh, latest coverage verdict wins, a replicate never changes it | real — the colours and the banner of the re-visit app |
+| `test_revisit_submit_writes_census_overrides_once` | a re-visit submit with `false`/`unsure` writes one create-only `override_revisit_<batch>.jsonl` with the census batch and `previous_verdict`; a retry keeps the first file | real — the write-back to the verdict app (`data/mining.md` §8) |
+| `test_a_campaign_without_a_census_writes_no_override` | no `CENSUS_PREFIX` → `false` is an ordinary verdict and nothing is written to the census | real |
+| `test_an_override_for_an_id_the_census_lacks_is_refused` | an unknown id or a non-override verdict is a `ValueError` | real |
 
 ### [test_review_app.py](test_review_app.py)
 
@@ -1234,7 +1238,7 @@ plus a stubbed IAP verifier, via FastAPI's `TestClient`.
 | `test_submit_persists_and_is_idempotent` | written=True then written=False | real |
 | `test_bad_verdict_is_a_400_not_a_500` | store `ValueError` maps to a client error | real |
 | `test_progress_tracks_submissions` | progress reflects a completed batch | real |
-| `test_index_serves_the_rater` | the UI is served at `/` and contains the `#coord` line and copy button for the printed centroid, and fetches `/api/config` for its buttons (the JS is not run) | shallow |
+| `test_index_serves_the_rater` | the UI is served at `/` and contains the `#coord` line, the `#idtxt` polygon id and copy button, the outline `#legend`, and fetches `/api/config` for its buttons (the JS is not run) | shallow |
 | `test_iap_identity_is_used_when_present` | a verified IAP assertion sets the reviewer | real |
 | `test_client_cannot_override_the_iap_identity` | a supplied name is ignored behind IAP | real — attribution feeds κ and the audit trail, so it must not be typeable |
 | `test_claim_is_recorded_under_the_iap_identity` | the verdict JSONL carries the authenticated address, not the client's | real |
@@ -1243,8 +1247,12 @@ plus a stubbed IAP verifier, via FastAPI's `TestClient`.
 | `test_no_identity_at_all_is_a_403` | no name and no assertion is refused | real |
 | `test_me_reports_no_identity_rather_than_failing` | `/api/me` answers before the UI has a name | real — the UI calls it first |
 | `test_connect_bills_the_configured_project` | `_connect` opens the bucket with `user_project=$REVIEW_BILLING_PROJECT` (None when unset) | real — the bucket went Requester Pays 2026-10-28 and every call without a billing project 400s; the fake bucket cannot model this, so the test pins the argument |
-| `test_config_reports_the_census_vocabulary_by_default` | `/api/config` returns rts / false / unsure when `REVIEW_VERDICTS` is unset | real — the census is unchanged |
+| `test_config_reports_the_census_vocabulary_by_default` | `/api/config` returns the default name, rts / false / unsure and no census overrides when the env is unset | real — the census is unchanged |
 | `test_a_campaign_vocabulary_comes_from_the_environment` | with `REVIEW_VERDICTS=asis,adjust,drop`: `/api/config` reports it, `rts` is a 400, `adjust` is written | real — the mining campaign on :8080 (`data/mining.md` §8) |
+| `test_revisit_config_names_the_app_and_its_census_overrides` | with `REVIEW_NAME` and `CENSUS_PREFIX`: `/api/config` reports the name and `unsure`/`false` as census overrides | real |
+| `test_revisit_items_carry_outlines_coloured_by_the_census_now` | a batch with an outline file: each ring is tagged `target`, its census verdict, or `unreviewed`; the target's `census_verdict` is served | real — the page's colours |
+| `test_a_batch_without_an_outline_file_has_no_outlines` | no outline file → no `outlines` key (the page falls back to burned-in crops); `census_verdict` is None for an unreviewed id | real |
+| `test_revisit_unsure_and_no_overwrite_the_census_on_submit` | end to end: submit writes the override file, `merge_verdicts` over the census files returns the override, the re-visit record keeps all four verdicts | real — the user-facing promise |
 
 ### [test_review_merge.py](test_review_merge.py)
 
@@ -1272,6 +1280,7 @@ inventory plus the agreement statistics (§7–§8). GPU-free, network-free.
 | `test_read_verdicts_reads_every_batch_file` | all batch JSONLs are pooled | real |
 | `test_read_verdicts_of_an_empty_campaign_is_an_empty_frame` | empty campaign has a usable schema | shallow |
 | `test_duplicate_coverage_verdicts_do_not_inflate_the_pair_count` | joining on a non-unique id must not multiply the agreement sample | real — guards a silent kappa inflation |
+| `test_an_override_wins_but_kappa_keeps_the_original_verdict` | a census override is the merged verdict, while the replicate pairs with the original coverage verdict | real — overrides must not move κ |
 
 ### [test_unsure_package.py](test_unsure_package.py)
 
@@ -1332,6 +1341,16 @@ replicates, leak `max_prob`: each fails a test).
 | `test_an_edit_that_leaves_the_window_falls_back_to_ignore` | a value-1 edit crossing the edge → 255 | real |
 | `test_census_status_marks_disputes_and_unreviewed` | replicate disagreement → `disputed`; no verdict → `unreviewed` | real |
 | `test_census_parity_requires_one_coverage_verdict_per_item_of_every_done_batch` | counts match the done batches; a missing coverage verdict names its batch | real — the gate against the VM's record (§12) |
+| `test_census_parity_accepts_an_override_and_counts_its_verdict` | an override is not a duplicate; the verdict counts use it and the snapshot hash changes | real — otherwise the first override would block selection |
+
+### [test_build_revisit_outlines.py](test_build_revisit_outlines.py)
+
+`scripts/build_revisit_outlines.py` — outline geometry for the positive re-visit app (`data/mining.md` §8).
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_a_ring_lands_at_its_place_in_the_crop` | 0–1 crop coordinates with y down, as `render_crop` maps the crop to the image | real — a wrong axis draws every outline in the wrong place |
+| `test_a_batch_outlines_the_target_and_its_neighbours_in_both_views` | tight and wide views hold the polygons whose bbox meets them, target included | real |
 
 ### [test_mine_select.py](test_mine_select.py)
 
