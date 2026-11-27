@@ -30,10 +30,23 @@ body{font-family:system-ui,sans-serif;background:#191919;color:#eee;margin:0;
 #appname{font-weight:600;font-size:16px}
 button{font-size:15px;padding:6px 14px;cursor:pointer}
 button:disabled{opacity:.4;cursor:default}
-.v-rts{background:#2a78d6;color:#fff}.v-false{background:#666;color:#fff}
-.v-unsure{background:#eda100;color:#000}
-.v-asis{background:#2a78d6;color:#fff}.v-adjust{background:#eda100;color:#000}
-.v-drop{background:#666;color:#fff}
+/* Two rows of choices: the verdict (1 2 3) and, in the re-visit app, the
+   label of an RTS (Q W E). A chosen button is filled and ticked; the others
+   show only their colour as a border. */
+#rows{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:2px 6px}
+fieldset{border:1px solid #555;border-radius:6px;padding:4px 10px 6px;margin:0}
+fieldset.off{opacity:.45}
+legend{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#ccc;padding:0 4px}
+.hint{font-size:12px;color:#aaa;margin-top:4px;max-width:420px}
+.hint.change{color:#ffb020;font-weight:600}
+.choice{background:#262626;color:#ddd;border:2px solid var(--c);border-radius:5px;margin:2px}
+.choice.on{background:var(--c);color:var(--fg,#fff);font-weight:600}
+.choice.on::before{content:'\2713  '}
+.choice.was{border-style:dashed}
+.choice.was::after{content:' (was)';font-size:12px}
+.c-rts{--c:#2a78d6}.c-false{--c:#777}.c-unsure{--c:#eda100;--fg:#000}
+.c-asis{--c:#2e9e5b}.c-adjust{--c:#8a5cd6}.c-drop{--c:#5a5a5a}
+#note{font-size:13px;color:#ffb020;min-height:16px;margin:2px}
 #meta{font-size:15px}#status,#campaign{color:#aaa;font-size:13px}
 #coord{font-size:15px;font-variant-numeric:tabular-nums}
 #copy{font-size:14px;padding:1px 6px;margin-left:6px}
@@ -45,7 +58,6 @@ kbd{background:#333;border-radius:3px;padding:1px 5px}
 <div id="bar">
   <span id="appname"></span>
   <span id="meta">loading…</span>
-  <span id="verdicts"></span>
   <button onclick="nav(-1)">◀ <kbd>←</kbd></button>
   <button onclick="nav(1)">▶ <kbd>→</kbd></button>
   <button onclick="toggleOutline()"><span id="outline">outline: on</span>
@@ -53,6 +65,13 @@ kbd{background:#333;border-radius:3px;padding:1px 5px}
   <button id="submit" onclick="submitBatch()" style="background:#0a0" disabled>
     SUBMIT batch</button>
 </div>
+<div id="rows">
+  <fieldset id="verdict_row"><legend>Verdict · keys <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></legend>
+    <span class="btns"></span><div class="hint"></div></fieldset>
+  <fieldset id="label_row" hidden><legend>Label for RTS · keys <kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd></legend>
+    <span class="btns"></span><div class="hint"></div></fieldset>
+</div>
+<div id="note"></div>
 <div id="track"><div id="fill"></div></div>
 <div id="banner" hidden></div>
 <div id="imgs">
@@ -72,29 +91,59 @@ var PREFETCH = 5;          // items ahead to warm the browser cache
 var HEARTBEAT_MS = 60000;  // keep our claim alive while the batch is open
 
 var reviewer = null, authenticated = false;
-// The campaign's verdict vocabulary (GET /api/config), keyed 1, 2, 3, … in order.
-// The census is rts / false / unsure; the mining categorisation campaign is
-// asis / adjust / drop (data/mining.md §8).
-var VOCAB = [];
-var LABELS = {rts: 'RTS'};
-// Verdicts the positive re-visit app also writes back to the census on submit.
-var OVERRIDE_LABELS = {unsure: 'unsure → verdict app', false: 'no → verdict app'};
+// Two rows of choices (GET /api/config):
+//   VERDICT_ROW, keys 1 2 3: the verdict app's verdict, rts / false / unsure.
+//   LABEL_ROW,   keys Q W E: the positive re-visit app's label of an RTS,
+//                asis / adjust / drop (data/mining.md §8); empty in the verdict app.
+// Each polygon still stores ONE value, so the server, the census overrides and
+// any buffer saved by an older page are unchanged. In the re-visit app:
+//   nothing stored        → verdict yes (the census says rts), no label yet
+//   asis / adjust / drop  → verdict yes, with that label
+//   false / unsure        → the verdict changed; written to the census on submit
+var VERDICT_ROW = [], LABEL_ROW = [], revisit = false;
+var KEYS = {verdict: ['1', '2', '3'], label: ['q', 'w', 'e']};
+var NAMES = {rts: 'yes · RTS', false: 'no', unsure: 'unsure',
+             asis: 'as-is', adjust: 'adjust', drop: 'drop'};
+var HINT = {
+  verdict: 'set by the verdict app · a change is written back to it when you submit',
+  label: 'only when the verdict is yes: is the red outline a good training label?'};
+
+function addButtons(rowId, values, keys, press) {
+  var box = document.querySelector('#' + rowId + ' .btns');
+  values.forEach(function (v, i) {
+    var b = document.createElement('button');
+    b.className = 'choice c-' + v;
+    b.dataset.v = v;
+    b.onclick = function () { press(v); };
+    b.innerHTML = NAMES[v] + ' <kbd>' + keys[i].toUpperCase() + '</kbd>';
+    box.appendChild(b);
+  });
+}
 
 async function loadConfig() {
   var cfg = await (await fetch('/api/config')).json();
-  VOCAB = cfg.verdicts;
+  VERDICT_ROW = cfg.verdict_row;
+  LABEL_ROW = cfg.label_row;
+  revisit = LABEL_ROW.length > 0;
   document.title = cfg.name;
   document.getElementById('appname').textContent = cfg.name;
-  (cfg.census_overrides || []).forEach(function (v) { LABELS[v] = OVERRIDE_LABELS[v] || v; });
-  var box = document.getElementById('verdicts');
-  VOCAB.forEach(function (v, i) {
-    var b = document.createElement('button');
-    b.className = 'v-' + v;
-    b.onclick = function () { rate(v); };
-    b.innerHTML = (LABELS[v] || v) + ' <kbd>' + (i + 1) + '</kbd>';
-    box.appendChild(b);
-    box.appendChild(document.createTextNode(' '));
-  });
+  addButtons('verdict_row', VERDICT_ROW, KEYS.verdict, pressVerdict);
+  addButtons('label_row', LABEL_ROW, KEYS.label, pressLabel);
+  document.getElementById('label_row').hidden = !revisit;
+}
+
+// The polygon's verdict and label as the two rows show them.
+function verdictOf(id) {
+  var v = verdicts[id];
+  if (!revisit) return v;
+  return (v === undefined || LABEL_ROW.indexOf(v) >= 0) ? 'rts' : v;
+}
+function labelOf(id) {
+  return LABEL_ROW.indexOf(verdicts[id]) >= 0 ? verdicts[id] : undefined;
+}
+function changeCount() {
+  if (!revisit) return 0;
+  return items.filter(function (f) { return verdictOf(f.rts_id) !== 'rts'; }).length;
 }
 var batch = null, items = [], idx = 0, verdicts = {}, prefetched = [];
 
@@ -130,6 +179,7 @@ async function openBatch(data) {
     return;
   }
   verdicts = JSON.parse(localStorage.getItem(bufKey(batch)) || '{}');
+  note('');
   localStorage.setItem('open_batch', batch);
   idx = 0;
   while (idx < items.length - 1 && verdicts[items[idx].rts_id]) idx++;  // resume
@@ -228,14 +278,44 @@ function show() {
   // model, not to confirm it. Size is neutral orientation.
   document.getElementById('meta').textContent =
       batch + ' · ' + (idx + 1) + '/' + items.length +
-      ' · ' + Math.round(f.area_m2) + ' m²' +
-      ' · verdict: ' + (verdicts[f.rts_id] || '—');
+      ' · ' + Math.round(f.area_m2) + ' m²';
+  showRows(f.rts_id);
+  var changes = changeCount();
+  var changeText = changes + ' verdict change' + (changes === 1 ? '' : 's');
   document.getElementById('fill').style.width =
       (100 * n / items.length) + '%';
-  document.getElementById('submit').disabled = n < items.length;
-  setStatus(n + '/' + items.length + ' rated (saved locally on every keystroke)'
+  var submit = document.getElementById('submit');
+  submit.disabled = n < items.length;
+  submit.textContent = 'SUBMIT batch' + (changes ? ' · ' + changeText : '');
+  setStatus(n + '/' + items.length + ' done (saved locally on every keystroke)'
+            + (changes ? ' · ' + changeText + ' to apply on submit' : '')
             + (n === items.length ? ' — ready to SUBMIT' : ''));
   prefetch();
+}
+
+// Tick the chosen buttons, and show a verdict change as a change: the census
+// verdict it replaces is marked "(was)" and the hint says when it is applied.
+function showRows(id) {
+  var v = verdictOf(id), label = labelOf(id);
+  var changed = revisit && v !== 'rts';
+  document.querySelectorAll('#verdict_row .choice').forEach(function (b) {
+    b.classList.toggle('on', b.dataset.v === v);
+    b.classList.toggle('was', changed && b.dataset.v === 'rts');
+  });
+  var vhint = document.querySelector('#verdict_row .hint');
+  vhint.classList.toggle('change', changed);
+  vhint.textContent = !revisit ? ''
+      : changed ? 'CHANGE  yes → ' + NAMES[v] + ' · written to the verdict app when you submit'
+      : HINT.verdict;
+  var row = document.getElementById('label_row');
+  row.classList.toggle('off', changed);
+  row.querySelectorAll('.choice').forEach(function (b) {
+    b.classList.toggle('on', b.dataset.v === label);
+    b.disabled = changed;
+  });
+  row.querySelector('.hint').textContent = changed
+      ? 'not needed: the verdict is ' + NAMES[v] + ' · press 1 to set it back to yes'
+      : HINT.label;
 }
 
 function copyCoord() {
@@ -267,12 +347,48 @@ function prefetch() {
   }
 }
 
-function rate(v) {
+// Keys 1 2 3. In the re-visit app "yes" is not stored: pressing 1 on a changed
+// polygon removes the change, and the polygon needs a label (Q W E) again.
+function pressVerdict(v) {
   if (!items.length) return;
-  verdicts[items[idx].rts_id] = v;
+  var id = items[idx].rts_id;
+  if (revisit && v === 'rts') {
+    if (verdictOf(id) !== 'rts') {
+      delete verdicts[id];
+      note('ID ' + id + ': back to yes — pick a label (Q W E)');
+    }
+  } else {
+    if (revisit && verdictOf(id) !== v) {
+      note('ID ' + id + ': yes → ' + NAMES[v] + ', applied to the verdict app when you submit');
+    }
+    verdicts[id] = v;
+  }
   saveBuf();
-  if (idx < items.length - 1) nav(1); else show();
+  moveOn(id);
 }
+
+// Keys Q W E: the label of an RTS. Refused while the verdict is not yes, so a
+// stray key cannot silently undo a verdict change.
+function pressLabel(v) {
+  if (!items.length) return;
+  var id = items[idx].rts_id;
+  if (verdictOf(id) !== 'rts') {
+    note('ID ' + id + ': the verdict is ' + NAMES[verdictOf(id)] +
+         ' — press 1 to set it back to yes before giving a label');
+    return;
+  }
+  verdicts[id] = v;
+  note('');
+  saveBuf();
+  moveOn(id);
+}
+
+// Go to the next polygon once this one is done; stay while it still needs a choice.
+function moveOn(id) {
+  if (verdicts[id] !== undefined && idx < items.length - 1) nav(1); else show();
+}
+
+function note(msg) { document.getElementById('note').textContent = msg; }
 
 function nav(d) {
   idx = Math.max(0, Math.min(items.length - 1, idx + d));
@@ -316,8 +432,10 @@ async function refreshCampaign() {
 }
 
 document.addEventListener('keydown', function (e) {
-  var n = parseInt(e.key, 10);
-  if (n >= 1 && n <= VOCAB.length) rate(VOCAB[n - 1]);
+  var k = e.key.toLowerCase();
+  var vi = KEYS.verdict.indexOf(k), li = KEYS.label.indexOf(k);
+  if (vi >= 0 && vi < VERDICT_ROW.length) pressVerdict(VERDICT_ROW[vi]);
+  else if (li >= 0 && li < LABEL_ROW.length) pressLabel(LABEL_ROW[li]);
   else if (e.key === 'ArrowLeft') nav(-1);
   else if (e.key === 'ArrowRight') nav(1);
   else if (e.key === 'o' || e.key === 'O') toggleOutline();

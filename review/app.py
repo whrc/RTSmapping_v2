@@ -305,10 +305,23 @@ def config() -> dict:
 
     ``census_overrides`` lists the verdicts that are also written back to the
     census on submit (empty unless the campaign has a census).
+
+    The page draws two rows of buttons. ``verdict_row`` (keys 1 2 3) is the
+    verdict app's verdict, always in its order (rts, false, unsure). With a
+    census, ``rts`` there is not a stored value: it means "the census verdict
+    stands", and the polygon is finished by a choice in ``label_row`` (keys
+    Q W E: asis, adjust, drop). Without a census, ``label_row`` is empty.
     """
+    overrides = _store.census_overrides()
+    if overrides:
+        verdict_row = ["rts"] + [v for v in VERDICTS if v in overrides]
+        label_row = [v for v in _store.verdicts if v not in overrides]
+    else:
+        verdict_row, label_row = list(_store.verdicts), []
     return {"name": os.environ.get("REVIEW_NAME") or DEFAULT_NAME,
             "verdicts": list(_store.verdicts),
-            "census_overrides": list(_store.census_overrides())}
+            "census_overrides": list(overrides),
+            "verdict_row": verdict_row, "label_row": label_row}
 
 
 @app.get("/api/me")

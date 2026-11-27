@@ -210,7 +210,8 @@ def test_progress_tracks_submissions(client):
 def test_config_reports_the_census_vocabulary_by_default(client):
     assert client.get("/api/config").json() == {
         "name": "RTS review campaign", "verdicts": ["rts", "false", "unsure"],
-        "census_overrides": []}
+        "census_overrides": [],
+        "verdict_row": ["rts", "false", "unsure"], "label_row": []}
 
 
 @pytest.mark.parametrize("client", ["asis,adjust,drop"], indirect=True)
@@ -236,6 +237,8 @@ def test_index_serves_the_rater(client):
     assert 'id="idtxt"' in r.text  # the polygon id beside the coordinates
     assert "/api/config" in r.text  # buttons come from the campaign's vocabulary
     assert 'id="legend"' in r.text  # colour key of the re-visit outlines
+    assert 'id="verdict_row"' in r.text  # keys 1 2 3
+    assert 'id="label_row"' in r.text    # keys Q W E (re-visit app only)
 
 
 # --- the positive re-visit app (data/mining.md §8) ------------------------
@@ -283,10 +286,13 @@ def revisit(tmp_path, monkeypatch):
 
 
 def test_revisit_config_names_the_app_and_its_census_overrides(revisit):
+    """Keys 1 2 3 keep the verdict app's order whatever the order of REVIEW_VERDICTS."""
     client, _ = revisit
     assert client.get("/api/config").json() == {
         "name": "Positive re-visit app", "verdicts": REVISIT_VOCAB.split(","),
-        "census_overrides": ["unsure", "false"]}
+        "census_overrides": ["unsure", "false"],
+        "verdict_row": ["rts", "false", "unsure"],
+        "label_row": ["asis", "adjust", "drop"]}
 
 
 def test_revisit_items_carry_outlines_coloured_by_the_census_now(revisit):

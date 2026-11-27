@@ -119,7 +119,9 @@ The overlap goes to `cross_check.csv`:
 - **Campaign.** The **positive re-visit app**: a second review campaign on the same VM (port 8080
   beside the census, the verdict app, on 80), items = the queued TP polygons, crops = the census crops
   already rendered. Vocabulary `asis,adjust,drop,unsure,false` (`REVIEW_VERDICTS`, see
-  `post-inference/review_campaign.md` §10.3).
+  `post-inference/review_campaign.md` §10.3). The page shows it as two rows: the verdict (keys
+  `1 2 3` = yes · no · unsure, starting at yes) and, for a yes, the label (keys `Q W E` = as-is ·
+  adjust · drop).
   - *asis*: the red outline is an acceptable label.
   - *adjust*: an RTS whose outline is wrong enough to redraw (merges slumps, includes a lake or a long
     debris tongue, misses the floor).

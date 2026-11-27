@@ -1238,7 +1238,7 @@ plus a stubbed IAP verifier, via FastAPI's `TestClient`.
 | `test_submit_persists_and_is_idempotent` | written=True then written=False | real |
 | `test_bad_verdict_is_a_400_not_a_500` | store `ValueError` maps to a client error | real |
 | `test_progress_tracks_submissions` | progress reflects a completed batch | real |
-| `test_index_serves_the_rater` | the UI is served at `/` and contains the `#coord` line, the `#idtxt` polygon id and copy button, the outline `#legend`, and fetches `/api/config` for its buttons (the JS is not run) | shallow |
+| `test_index_serves_the_rater` | the UI is served at `/` and contains the `#coord` line, the `#idtxt` polygon id and copy button, the outline `#legend`, the `#verdict_row` (1 2 3) and `#label_row` (Q W E) boxes, and fetches `/api/config` for its buttons (the JS is not run; the button states were checked by screenshot) | shallow |
 | `test_iap_identity_is_used_when_present` | a verified IAP assertion sets the reviewer | real |
 | `test_client_cannot_override_the_iap_identity` | a supplied name is ignored behind IAP | real — attribution feeds κ and the audit trail, so it must not be typeable |
 | `test_claim_is_recorded_under_the_iap_identity` | the verdict JSONL carries the authenticated address, not the client's | real |
@@ -1247,9 +1247,9 @@ plus a stubbed IAP verifier, via FastAPI's `TestClient`.
 | `test_no_identity_at_all_is_a_403` | no name and no assertion is refused | real |
 | `test_me_reports_no_identity_rather_than_failing` | `/api/me` answers before the UI has a name | real — the UI calls it first |
 | `test_connect_bills_the_configured_project` | `_connect` opens the bucket with `user_project=$REVIEW_BILLING_PROJECT` (None when unset) | real — the bucket went Requester Pays 2026-10-28 and every call without a billing project 400s; the fake bucket cannot model this, so the test pins the argument |
-| `test_config_reports_the_census_vocabulary_by_default` | `/api/config` returns the default name, rts / false / unsure and no census overrides when the env is unset | real — the census is unchanged |
+| `test_config_reports_the_census_vocabulary_by_default` | `/api/config` returns the default name, rts / false / unsure, no census overrides, and one button row (`verdict_row` rts / false / unsure, empty `label_row`) when the env is unset | real — the census is unchanged |
 | `test_a_campaign_vocabulary_comes_from_the_environment` | with `REVIEW_VERDICTS=asis,adjust,drop`: `/api/config` reports it, `rts` is a 400, `adjust` is written | real — the mining campaign on :8080 (`data/mining.md` §8) |
-| `test_revisit_config_names_the_app_and_its_census_overrides` | with `REVIEW_NAME` and `CENSUS_PREFIX`: `/api/config` reports the name and `unsure`/`false` as census overrides | real |
+| `test_revisit_config_names_the_app_and_its_census_overrides` | with `REVIEW_NAME` and `CENSUS_PREFIX`: `/api/config` reports the name, `unsure`/`false` as census overrides, `verdict_row` rts / false / unsure in the verdict app's order whatever the `REVIEW_VERDICTS` order, and `label_row` asis / adjust / drop | real — keys 1 2 3 mean the same in both apps |
 | `test_revisit_items_carry_outlines_coloured_by_the_census_now` | a batch with an outline file: each ring is tagged `target`, its census verdict, or `unreviewed`; the target's `census_verdict` is served | real — the page's colours |
 | `test_a_batch_without_an_outline_file_has_no_outlines` | no outline file → no `outlines` key (the page falls back to burned-in crops); `census_verdict` is None for an unreviewed id | real |
 | `test_revisit_unsure_and_no_overwrite_the_census_on_submit` | end to end: submit writes the override file, `merge_verdicts` over the census files returns the override, the re-visit record keeps all four verdicts | real — the user-facing promise |
@@ -1488,6 +1488,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-11-27 — Re-visit buttons in two rows (verdict `1 2 3`, label for RTS `Q W E`): `test_review_app.py` config tests now pin `verdict_row` / `label_row`, and the index test checks both boxes. The key behaviour lives in page JS that pytest does not run; it was checked by headless-Chrome screenshots of a fresh item, a label, a verdict change and its undo, and the verdict app. Green: 188 passed across the review, mining, merge and versions files.
 - 2026-11-27 — Positive re-visit app: new `test_build_revisit_outlines.py` (2); `+4` each in `test_review_store.py` (census status, create-only overrides) and `test_review_app.py` (name, live outline colours, write-back end to end); `+1` in `test_review_merge.py` (override wins, kappa keeps the original) and `test_mining.py` (parity accepts an override). Green: 188 passed across the review, mining, merge and versions files in a venv without torch.
 - 2026-11-20 — `cgm` build: new `test_cgm.py` (24 tests). One first-draft assertion was wrong, not the code: it expected the `cgm` model's inner UNet++ to match the plain model tensor for tensor at the same seed. The encoder does, but smp builds the classification head before drawing the decoder's init, so the decoder differs like a seed change; the test now pins names, shapes and the encoder only. Green: 96 passed across `test_cgm.py` and the model, loss, freeze, train-helper, package and census files. Full suite on the laptop: the same 36 laptop-only failures in the same six files as before (`docs/cgm.md` §4), none new.
 - 2026-11-20 — Review mining, step 1: `+1` in `test_check_versions.py` (`test_candidate_status_is_allowed`). D4.0 is registered as `candidate` before it is staged, so the registry needed a status for "staged, under evaluation" that is neither `current` nor `rejected`. Green: 22 passed.

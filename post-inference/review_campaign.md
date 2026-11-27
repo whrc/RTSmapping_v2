@@ -652,6 +652,15 @@ pauses both campaigns for ~2 minutes.
 categorisation on :8080 the **positive re-visit app**. Both pages print the polygon id beside its
 coordinates.
 
+**Buttons.** Both apps share a **verdict** row, keys `1 2 3` = yes (RTS) · no · unsure, in that order
+(`/api/config` `verdict_row`), and tick the chosen button. The re-visit app adds a **label for RTS**
+row, keys `Q W E` = as-is · adjust · drop (`label_row`). There the verdict starts at yes, because every
+queued polygon is census `rts`. Choosing no or unsure marks yes "(was)", shows the change and counts
+it on the SUBMIT button, and greys the label row; `1` takes the change back. The page moves to the
+next polygon as soon as the current one is done (a label, or a verdict change) and stays while it
+still needs a label. Each polygon still stores one value (`asis`/`adjust`/`drop`, or `unsure`/`false`
+for a change), so the store and every reader are unchanged.
+
 **Census overrides.** With `CENSUS_PREFIX` and `CENSUS_MANIFEST` set (the deploy script sets them on
 :8080), the positive re-visit app can demote a census `rts`: its `unsure` and `false` ("no") buttons
 are written back to the census when the batch is submitted. The app's service account can create
