@@ -206,3 +206,10 @@ planetscope-download/logs/
 
 # Slack webhook for acquisition alerts — a secret, never commit it
 planetscope-download/slack_webhook
+
+# HSF slide materials (built outputs, fetched data, env)
+deliverables/hsf_slides/data/
+deliverables/hsf_slides/out/
+deliverables/hsf_slides/.venv/
+.superpowers/
+deliverables/hsf_slides/fonts/

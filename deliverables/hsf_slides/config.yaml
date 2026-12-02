@@ -1,0 +1,103 @@
+# Single place for paths, the review cut, and slide texts. Slide scripts hold no numbers.
+products_uri: gs://rts-arctic-usw1/inference/2025q3_south/products
+planet_quads_uri: gs://rts-arctic-usw1/global_quarterly/2025/q3
+review_cut: b172          # change this line to move to a newer review cut, then re-run fetch_data.py and stats.py
+data_dir: data
+out_dir: out
+
+files:                    # copied from products_uri by fetch_data.py; {cut} is review_cut
+  - south_rts_candidates.gpkg
+  - south_rts_verified_{cut}.gpkg
+  - south_rts_centroids.gpkg
+  - south_rts_attributes.parquet
+  - density_10km_expected_m2.tif
+  - density_0.5deg_expected_m2.tif
+  - region_log.json
+  - review_agreement_{cut}.json
+  - south_rts_summary.md
+
+arts_url: https://media.githubusercontent.com/media/whrc/ARTS/main/ARTS_main_dataset/v.6.0.0/ARTS_main_dataset_v.6.0.0.geojson
+arts_file: arts_v6.geojson
+
+carbon:                   # NCSCDv2 (Hugelius et al. 2013, doi:10.17043/ncscd-2, CC BY 4.0), 0.05 degree grids
+  url: https://bolin.su.se/data/api/zip?dir=ncscd-2/data/raster
+  dir: ncscd/r005/NCSCDv2_Circumpolar_raster_005deg
+  tif_0_100: NCSCDv2_Circumpolar_WGS84_SOCC100_005deg.tif
+  tif_100_200: NCSCDv2_Circumpolar_WGS84_SOCC200_005deg.tif
+  tif_200_300: NCSCDv2_Circumpolar_WGS84_SOCC300_005deg.tif
+  to_kg_per_m2: 0.1       # gridded files are hg C per m2 (dataset page, "Technical information")
+
+constants:
+  n_source_images: 309101 # Planet basemap quads, deliverables/README.md section 3
+  n_models: 3             # seeds 42/43/44 averaged, post-inference/south_products.md
+  n_reviewers: 3          # the review team, stated by Yili 2026-12-02 (the verdict files list more typed names)
+  ground_detail_m: 3      # PlanetScope basemap, "~3m/px", data/version.json imagery_source
+  survey_north_limit: 76  # degrees north; the delivered survey covers about 50-76 N
+
+zoom_site:                # slide 2; chosen by inspection from the densest confirmed-slump cells
+  rts_id: 27659
+  name: Banks Island, Canada
+  region_km: 700          # ground width of the regional stop
+  view_km: [12.0, 2.6]    # ground width of the two imagery stops
+  view_shift_km: [-1.3, 1.1]   # east, north shift of the first imagery stop, so it stays on existing quads
+  arctic_labels:          # name, lon, lat
+    - [Russia, 100, 63]
+    - [Canada, -100, 61]
+    - [Alaska, -152, 64.5]
+    - [Greenland, -41, 73]
+  region_labels:
+    - [Banks Island, -122.5, 73.3]
+    - [Victoria Island, -113.5, 71.0]
+planet_credit: "Imagery © 2025 Planet Labs PBC"
+
+timeline:                 # slide 7; status per year as of current_working_status.md
+  as_of: "2026-11-18"
+  years:
+    2019: Imagery ready
+    2020: Planned
+    2021: Planned
+    2022: Imagery partly ready
+    2023: Planned
+    2024: Planned
+    2025: Mapped
+  future: [2026, 2027, 2028]   # years shown after the record; then "more often"
+
+review_date: "2026-11-24" # date of the review cut named in review_cut
+
+slides:                   # editable text of each slide; {placeholders} are filled from out/stats.json
+  - file: slide2_zoom
+    title: "From the whole Arctic down to a single slump"
+    takeaway: "One survey covers all northern land from 50° to 76° north in enough detail to outline single thaw slumps (collapses of frozen ground)."
+    source: "Imagery © 2025 Planet Labs PBC. Slump outlines: this project, summer 2025 survey; review status {review_date}."
+  - file: slide3_effort
+    title: "A survey at continental scale, checked by people"
+    takeaway: "The model examined {squares} image squares. Reviewers have confirmed {confirmed} thaw slumps so far, and the count is still rising."
+    source: "Source: this project, summer 2025 survey of PlanetScope imagery; review status {review_date}."
+  - file: slide4_how
+    title: "How the map is made: satellites, AI and expert review"
+    takeaway: "A deep-learning model finds likely thaw slumps in satellite images, people check them, and the result is released as open data."
+    source: "Imagery © 2025 Planet Labs PBC."
+  - file: slide5_before_after
+    title: "This survey widened the known range of thaw slumps"
+    takeaway: "Slumps were on record in {sq_before} squares of the survey area. This survey confirmed them in {sq_new} more: {sq_growth} more ground."
+    source: "Before: ARTS v6 compilation (github.com/whrc/ARTS), which also supplied the model's training labels. Now: this project, summer 2025 survey; review status {review_date}."
+  - file: slide6_carbon
+    title: "Slumps cut into carbon-rich ground"
+    takeaway: "Slumps confirmed so far sit on ground holding about {lo} million tonnes of soil carbon in the top metre, and {hi} million in the top 3 m."
+    source: "Slump area × mapped soil carbon (NCSCDv2, Hugelius et al. 2013, doi:10.17043/ncscd-2). Carbon in disturbed ground, not carbon released."
+  - file: slide7_next
+    art: slide7_next_base       # the picture shown from the start; its clip plays on entry
+    layers:                     # each click fades in one layer and the texts tagged with its group
+      - {file: slide7_next_future, group: future}
+      - {file: slide7_next_gives, group: gives}
+    title: "Next: a yearly record, 2019 to 2025 and beyond"
+    takeaway: "Each year mapped the same way turns a snapshot into growth rates. From 2026 the map repeats every year, and later more often."
+    source: "Year status as of {timeline_date}. The growing slump is an illustration."
+
+fonts:                    # the visual system's faces, open licence, from Google Fonts
+  AlbertSans-VF.ttf: https://github.com/google/fonts/raw/main/ofl/albertsans/AlbertSans%5Bwght%5D.ttf
+  IBMPlexMono-Regular.ttf: https://github.com/google/fonts/raw/main/ofl/ibmplexmono/IBMPlexMono-Regular.ttf
+  IBMPlexMono-Medium.ttf: https://github.com/google/fonts/raw/main/ofl/ibmplexmono/IBMPlexMono-Medium.ttf
+  IBMPlexMono-SemiBold.ttf: https://github.com/google/fonts/raw/main/ofl/ibmplexmono/IBMPlexMono-SemiBold.ttf
+
+survey_domain: domain/circumpolar_south_domain.geojson   # repo path of the delivered survey area (slide 3 map, coverage squares)
