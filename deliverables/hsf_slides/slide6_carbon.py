@@ -1,7 +1,7 @@
 """Slide 6: carbon — where confirmed slumps sit on mapped soil carbon, one headline figure, and why it matters.
 
-The map shows soil carbon (more carbon, more red) with a hollow square on every
-50 km square that holds a confirmed slump. A still: the picture needs no motion.
+The map shows soil carbon (pale sand is little, deep red is much) with a hollow square
+on every 50 km square that holds a confirmed slump, edged dark so it reads on both ends. A still: the picture needs no motion.
 
 The three "why it matters" statements and their citations are in ``SOURCES.md``;
 change them there and here together.
@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 import geopandas as gpd
+import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Rectangle
@@ -57,8 +58,10 @@ def draw(cfg: dict, s: dict, conf: gpd.GeoDataFrame) -> tuple[plt.Figure, st.Tex
     cb.outline.set_visible(False)
     cb.ax.tick_params(labelsize=10, colors=st.MUTED)
     step = CELL_KM * 1000                                       # a hollow square on every 50 km square with a confirmed slump
+    edged = [pe.Stroke(linewidth=1.6, foreground=st.GROUND), pe.Normal()]   # a dark edge keeps the light square visible on pale ground
     for i, j in sorted(set(cells_of(conf["centroid_lon"], conf["centroid_lat"]))):
-        ax.add_patch(Rectangle((i * step, j * step), step, step, facecolor="none", edgecolor=st.INK, linewidth=0.55, zorder=3))
+        ax.add_patch(Rectangle((i * step, j * step), step, step, facecolor="none", edgecolor=st.INK, linewidth=0.55, zorder=3,
+                               path_effects=edged))
     fig.add_artist(Rectangle(((x0 + 3.0) / fw, 0.6 / fh), 0.15 / fw, 0.15 / fh, facecolor="none", edgecolor=st.INK, linewidth=0.9,
                              transform=fig.transFigure))
     texts = st.TextSet()

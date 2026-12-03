@@ -40,9 +40,10 @@ LAND, OCEAN = "#30312e", SURFACE                # judgement: sea on ``surface`` 
 SKY, RUST, SPRUCE, SAND, DUSK, OCHRE = vp.GROUPS["dark"]
 # lajolla without its near-black start, so the smallest values still show on the dark ground
 matplotlib.colormaps.register(ListedColormap(vp.COLORMAPS["lajolla"][70:], name="lajolla_on_dark"))
-# soil carbon on the dark ground: more carbon is more red (judgement: the red half of lajolla, from the land tone up)
+# soil carbon on the dark ground: pale sand is little carbon, deep red is much (bilbao, the system's map for soil,
+# reversed; judgement: cut at both ends so the lightest is not white like the marks and the darkest still shows on the land tone)
 matplotlib.colormaps.register(LinearSegmentedColormap.from_list(
-    "carbon_on_dark", [LAND, *(vp.COLORMAPS["lajolla"][k] for k in (48, 72, 96, 120, 150))]))
+    "carbon_on_dark", [vp.COLORMAPS["bilbao"][k] for k in (215, 180, 140, 100, 60, 30)]))
 PLATE = ccrs.PlateCarree()
 FIG_IN = (16.0, 7.0)   # figure area of a 16:9 slide below its title band
 STILL_PX, VIDEO_PX = (3840, 1680), (1920, 840)

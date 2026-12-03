@@ -13,7 +13,7 @@ Built outputs are in `out/`. The deck is `out/hsf_slides_dark.pptx`; if that fil
 | 2 | `slide3_effort.png` `.mp4` `.gif` | Size of the effort: land imaged, squares searched, candidates checked by people | grids fill |
 | 3 | `slide4_how.png` | How the map is made: satellites, model, review, open data, and the tool behind each step | still |
 | 4 | `slide5_before_after.png` | Where slumps were known before (ARTS v6) and where this survey added them, in one unit: 50 km squares | still |
-| 5 | `slide6_carbon.png` | Soil carbon (more carbon, more red) with the squares that hold confirmed slumps, the carbon figure, and why it matters | still |
+| 5 | `slide6_carbon.png` | Soil carbon (pale sand is little carbon, deep red is much) with the squares that hold confirmed slumps, the carbon figure, and why it matters | still |
 | 6 | `slide7_next.png` `.mp4` `.gif` | The 2019-2025 record, 2026 onward (yearly, then more often), and what a yearly map gives | clip on entry, then two clicks |
 
 File names keep their first numbering; the old slide 1 (a drawn cross-section) was dropped, and its three sourced facts moved to the carbon slide.
