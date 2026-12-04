@@ -194,6 +194,7 @@ year whose `drift_check` trips is not mined until the cause is understood.
 | categorise | review app, `scripts/build_review_manifest.py --order-col rank --ascending --append` | verdict JSONLs |
 | adjust | ArcGIS (optional) | `adjusted.gpkg` |
 | stage | `scripts/mine_stage.py` | delta root + held-out root, `adjust_list.gpkg` |
+| review positives | not written yet | contact-sheet pages of every staged positive |
 
 Plans live under `gs://rts-arctic-usw1/inference/<Y>q3_south/mining/<data id>/`.
 
@@ -212,6 +213,24 @@ another band fails loudly), `labels/` (positives only), `metadata.csv` (required
 **QC, failing loudly:** data.md §8; positives have ≥ 10 px of 1; negatives have no label file; no
 `Tile_ID` collides across roots; no delta-root window touches a val or test region;
 `scripts/check_data.py` over all roots.
+
+**Visual review of positives — a gate before training.** Every staged positive tile, in both roots, is
+rendered for a look by eye before any training config lists the roots: the RGB tile with its label
+drawn over it (1 and 255 told apart), a few hundred thumbnails to a page, so one page is checked at a
+glance. Negatives are not reviewed. No training config lists the delta or held-out root until the
+positives have been reviewed.
+
+A **rejected** tile is a whole tile judged unfit for training on the contact sheet (a wrong-looking
+label, an unlabelled slump beside it, cloud or bad imagery) — not the per-polygon *drop* of §8. The
+review runs before upload and before the data id goes into `versions.yaml`, so a rejected tile is
+deleted from the local staged root and staging itself is not re-run. The record is kept in the plan
+directory:
+
+- `review_rejected.csv`: `Tile_ID`, root (`delta` or `holdout`), an optional one-line reason;
+- the reviewed contact-sheet pages as they were, with the rejected tiles marked.
+
+The rejected tile files are not kept: the plan's `tiles.gpkg` holds every window, so a tile can be
+re-rendered from the same plan.
 
 ## 13. Runbook (one turn)
 
@@ -234,6 +253,10 @@ MINING_PREFIX=inference/2025q3_south/mining/D4.0/categorise scripts/deploy_revie
 # stage — the freeze; --limit N for a pilot. Needs torch (inference.tiles): run in rts-train.
 python scripts/mine_stage.py --config configs/mining/D4.0.yaml --plan /outputs/mining/D4.0/plan_<date> \
     --out /outputs/mining/D4.0/staged [--limit 100] [--workers 16]
-#   then upload <data id>_delta/ and <data id>_holdout/, give adjust_list.gpkg to ArcGIS, and run
-#   scripts/check_data.py with both roots in data.additional_roots and data.train_only_roots
+#   give adjust_list.gpkg to ArcGIS
+
+# review positives — render every staged positive as contact sheets and look at them (§12);
+#   delete rejected tiles from the staged roots, keep review_rejected.csv + the pages in the plan dir.
+#   Only then upload <data id>_delta/ and <data id>_holdout/, and run scripts/check_data.py with both
+#   roots in data.additional_roots and data.train_only_roots
 ```
