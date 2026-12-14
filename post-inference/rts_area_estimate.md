@@ -50,6 +50,14 @@ The three estimates are built from these parts (km²):
 | ARTS bounding boxes outside our domain | — | — | 18 |
 | **Total** | **354** | **694** | **923** |
 
+The same totals, grouped by how the area is known (km²):
+
+| How it is known | Conservative | Central | Inclusive |
+|---|---|---|---|
+| Seen and confirmed by a person (our census + ARTS) | 354 | 367 | 385 |
+| Seen, but the reviewer was unsure | 0 | 58 | 122 |
+| Statistical estimate (unreviewed polygons + missed slumps) | 0 | 269 | 416 |
+
 **Precision weighting.** An `unsure` or unreviewed polygon counts by the share of area that the
 reviewers called `rts` among the decided polygons of the same model confidence. That share is
 0.89 at confidence ≥ 0.9, 0.30–0.36 at 0.65–0.9, about 0.10 at 0.5–0.65 and 0.02–0.05 below 0.5.
