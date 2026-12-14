@@ -426,8 +426,9 @@ The three-number RTS area estimate (`scripts/estimate_rts_area.py`, spec `post-i
 | `test_band_precision_area_weighted_and_filled_from_above` | Precision is rts area / (rts + false) area per max_prob band; an empty band takes the nearest decided band above it | real |
 | `test_map_area_three_numbers` | Conservative = confirmed core; central/inclusive weight unsure and unreviewed and divide by recall; ordering conservative < central < inclusive | real — the arithmetic of the three numbers |
 | `test_dissolve_overlaps_counted_once` | Overlapping ARTS records merge into one footprint, counted once | real — ARTS de-duplication |
-| `test_split_by_domain_clips_straddling_piece` | A footprint crossing the domain edge is split by area, inside and outside | real |
-| `test_overlap_area_sums_pairwise_intersections` | Overlap of two disjoint sets equals the sum of pairwise intersections | real |
+| `test_outside_domain_keeps_only_the_outer_pieces` | Only the parts of footprints outside the domain are kept; a footprint crossing the edge is clipped | real |
+| `test_area_not_covered_with_overlapping_covers` | Ground under two overlapping cover shapes is subtracted once | real — de-duplication primitive |
+| `test_arts_never_counts_ground_twice` | One synthetic scene with every overlap path (ARTS×ARTS, ARTS×confirmed, ARTS×our polygon beyond the edge, box×outline, box×ours): each estimate's ARTS addition counts no ground twice | real — the ARTS / map de-duplication |
 
 ### [test_gt_mmu_scoring.py](test_gt_mmu_scoring.py)
 

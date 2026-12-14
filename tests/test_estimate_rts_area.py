@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 from shapely.geometry import box
 
-from scripts.estimate_rts_area import (band_precision, dissolve_parts, map_area_km2,
-                                       overlap_area, split_by_domain)
+from scripts.estimate_rts_area import (area_not_covered, arts_area_km2, band_precision,
+                                       dissolve_parts, map_area_km2, outside_domain)
 
 
 def _census() -> pd.DataFrame:
@@ -44,14 +44,35 @@ def test_dissolve_overlaps_counted_once() -> None:
     assert parts.area.sum() == pytest.approx(4 + 4 - 1 + 1)
 
 
-def test_split_by_domain_clips_straddling_piece() -> None:
+def test_outside_domain_keeps_only_the_outer_pieces() -> None:
     parts = gpd.GeoSeries([box(0, 0, 1, 1), box(4, 0, 6, 1), box(9, 9, 10, 10)])
-    a_in, a_out = split_by_domain(parts, box(0, 0, 5, 5))
-    assert a_in == pytest.approx(1 + 1)
-    assert a_out == pytest.approx(1 + 1)
+    out = outside_domain(parts, box(0, 0, 5, 5))
+    assert len(out) == 2
+    assert out.area.sum() == pytest.approx(1 + 1)
 
 
-def test_overlap_area_sums_pairwise_intersections() -> None:
-    a = gpd.GeoSeries([box(0, 0, 2, 2)])
-    b = gpd.GeoSeries([box(1, 0, 3, 1), box(1, 1, 3, 2), box(5, 5, 6, 6)])
-    assert overlap_area(a, b) == pytest.approx(2.0)
+def test_area_not_covered_with_overlapping_covers() -> None:
+    a = gpd.GeoSeries([box(0, 0, 2, 2), box(5, 5, 6, 6)])
+    # two covers overlap each other on the part: the covered ground must count once
+    cover = gpd.GeoSeries([box(0, 0, 2, 1), box(0, 0, 1, 2)])
+    assert area_not_covered(a, cover) == pytest.approx((4 - 3) + 1)
+
+
+def test_arts_never_counts_ground_twice() -> None:
+    # domain is x < 10; ARTS: two overlapping records inside, one polygon and one box
+    # outside that overlap each other and one of our polygons
+    arts = gpd.GeoDataFrame({
+        "TrainClass": ["Positive"] * 4 + ["Negative"],
+        "LabelType": ["Polygon", "Polygon", "Polygon", "Bounding Box", "Polygon"],
+    }, geometry=[box(0, 0, 2, 2), box(1, 1, 3, 3), box(20, 0, 22, 2), box(21, 0, 24, 2),
+                 box(30, 0, 31, 1)])
+    domain = box(-100, -100, 10, 100)
+    confirmed = gpd.GeoSeries([box(0, 0, 2, 1)])                 # covers 2 of the inside ARTS
+    counted = gpd.GeoSeries([box(0, 0, 2, 1), box(23, 0, 24, 2)])  # one of ours beyond the edge
+    a = arts_area_km2(arts, domain, confirmed, counted)
+    km2 = 1e-6
+    assert a["poly_merged"] == pytest.approx((7 + 4) * km2)        # 4+4-1 inside, 4 outside
+    assert a["add_conservative"] == pytest.approx((7 - 2 + 4) * km2)
+    assert a["add_central"] == pytest.approx(4 * km2)
+    # box 6: minus 2 under the ARTS outline (21-22), minus 2 under our polygon (23-24)
+    assert a["add_inclusive"] == pytest.approx((4 + 2) * km2)

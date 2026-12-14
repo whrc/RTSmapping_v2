@@ -15,6 +15,8 @@ The three numbers:
     inclusive     as central, but every `unsure` counts as a slump, the recall is the lower
                   end of its 95% interval, and ARTS bounding boxes outside our domain count.
 
+No ground is counted twice. ARTS records merge where they overlap, and ARTS adds only
+ground that none of the shapes an estimate already counts covers (`arts_area_km2`).
 Inside our domain the central and inclusive numbers rely on the recall correction to stand
 for missed slumps, so ARTS is not added there (it would count the same misses twice).
 
@@ -117,49 +119,72 @@ def dissolve_parts(geoms: gpd.GeoSeries) -> gpd.GeoSeries:
     return gpd.GeoSeries([merged], crs=geoms.crs).explode(index_parts=False).reset_index(drop=True)
 
 
-def split_by_domain(parts: gpd.GeoSeries, domain: shapely.Geometry) -> tuple[float, float]:
-    """Area (m²) of disjoint pieces inside and outside the domain."""
+def outside_domain(parts: gpd.GeoSeries, domain: shapely.Geometry) -> gpd.GeoSeries:
+    """The pieces of each shape that lie outside the domain (shapes fully inside drop out)."""
     shapely.prepare(domain)
     inside = shapely.contains(domain, parts.values)
-    touch = ~inside & shapely.intersects(domain, parts.values)
-    a_in = parts[inside].area.sum() + shapely.area(shapely.intersection(parts[touch].values, domain)).sum()
-    return float(a_in), float(parts.area.sum() - a_in)
+    touch = shapely.intersects(domain, parts.values) & ~inside
+    geoms = parts.values.copy()
+    geoms[touch] = shapely.difference(geoms[touch], domain)
+    out = gpd.GeoSeries(geoms[~inside], crs=parts.crs)
+    return out[~out.is_empty].reset_index(drop=True)
 
 
-def overlap_area(parts: gpd.GeoSeries, polys: gpd.GeoSeries) -> float:
-    """Area (m²) where two sets of shapes overlap; each set must be internally disjoint."""
+def area_not_covered(parts: gpd.GeoSeries, cover: gpd.GeoSeries) -> float:
+    """Area (m²) of the parts that no cover shape covers; cover shapes may overlap each other.
+
+    This is how ARTS is de-duplicated against what is already counted: ARTS adds only
+    the ground that lies outside every shape counted before it.
+    """
     left = gpd.GeoDataFrame(geometry=parts.reset_index(drop=True))
-    right = gpd.GeoDataFrame(geometry=polys.reset_index(drop=True))
+    right = gpd.GeoDataFrame(geometry=cover.reset_index(drop=True))
     pairs = gpd.sjoin(left, right, predicate="intersects")
-    a = shapely.intersection(left.geometry.values[pairs.index.values],
-                             right.geometry.values[pairs["index_right"].values])
-    return float(shapely.area(a).sum())
+    total = float(left.area.sum())
+    for i, idx in pairs.groupby(level=0)["index_right"]:
+        part = left.geometry.values[i]
+        covered = shapely.intersection(part, shapely.union_all(right.geometry.values[idx.values]))
+        total -= float(shapely.area(covered))
+    return total
 
 
-def arts_area_km2(arts: gpd.GeoDataFrame, domain: shapely.Geometry,
-                  confirmed: gpd.GeoSeries) -> dict[str, float]:
-    """ARTS positive records, de-duplicated by merging overlaps, split by our domain.
+def arts_area_km2(arts: gpd.GeoDataFrame, domain: shapely.Geometry, confirmed: gpd.GeoSeries,
+                  counted: gpd.GeoSeries) -> dict[str, float]:
+    """ARTS slump records, de-duplicated within ARTS and against our map, in km².
+
+    Within ARTS, overlapping records merge into one footprint. Against our map, each
+    estimate takes only ARTS ground that nothing it already counts covers:
+
+    - conservative: ARTS true outlines, anywhere, off our confirmed outlines;
+    - central: ARTS true outlines outside our domain, off every polygon of ours the
+      estimate counts (`counted`);
+    - inclusive: the central part, plus ARTS bounding boxes outside our domain, off
+      both the ARTS true outlines and `counted`.
 
     Args:
         arts: ARTS records in the equal-area CRS.
         domain: our South inference domain, same CRS.
-        confirmed: our confirmed slump outlines (0.30), same CRS, internally disjoint.
+        confirmed: our confirmed slump outlines (0.30), same CRS.
+        counted: every polygon of ours with a non-zero weight in central or inclusive.
 
     Returns:
-        Counts and areas (km²) for true polygons and bounding boxes.
+        Record counts, raw / merged / outside-domain areas, and the three ARTS additions.
     """
     pos = arts[(arts["TrainClass"] == "Positive") & arts.geometry.notna()]
     out: dict[str, float] = {"n_points": int((pos["LabelType"] == "Point").sum())}
+    parts: dict[str, gpd.GeoSeries] = {}
     for key, label in (("poly", "Polygon"), ("box", "Bounding Box")):
         recs = pos[pos["LabelType"] == label].geometry
-        parts = dissolve_parts(recs)
-        a_in, a_out = split_by_domain(parts, domain)
+        parts[key] = dissolve_parts(recs)
+        parts[f"{key}_out"] = outside_domain(parts[key], domain)
         out[f"n_{key}"] = int(len(recs))
         out[f"{key}_raw"] = float(shapely.area(shapely.make_valid(recs.values)).sum()) * 1e-6
-        out[f"{key}_merged"] = float(parts.area.sum()) * 1e-6
-        out[f"{key}_in_domain"] = a_in * 1e-6
-        out[f"{key}_out_domain"] = a_out * 1e-6
-        out[f"{key}_overlap_confirmed"] = overlap_area(parts, confirmed) * 1e-6
+        out[f"{key}_merged"] = float(parts[key].area.sum()) * 1e-6
+        out[f"{key}_out_domain"] = float(parts[f"{key}_out"].area.sum()) * 1e-6
+        out[f"{key}_in_domain"] = out[f"{key}_merged"] - out[f"{key}_out_domain"]
+    out["add_conservative"] = area_not_covered(parts["poly"], confirmed) * 1e-6
+    out["add_central"] = area_not_covered(parts["poly_out"], counted) * 1e-6
+    boxes = area_not_covered(parts["box_out"], pd.concat([parts["poly"], counted], ignore_index=True))
+    out["add_inclusive"] = out["add_central"] + boxes * 1e-6
     return out
 
 
@@ -182,19 +207,19 @@ def main() -> None:
 
     domain = shapely.union_all(gpd.read_file(args.domain).to_crs(EQUAL_AREA).geometry.values)
     arts = gpd.read_file(args.arts).to_crs(EQUAL_AREA)
-    confirmed = gpd.GeoSeries(shapely.make_valid(v.loc[v["qc"] == "rts"].geometry.values), crs=EQUAL_AREA)
-    a = arts_area_km2(arts, domain, confirmed)
+    geoms = gpd.GeoSeries(shapely.make_valid(v.geometry.values), crs=EQUAL_AREA)
+    a = arts_area_km2(arts, domain, confirmed=geoms[(v["qc"] == "rts").values],
+                      counted=geoms[(v["qc"] != "false").values])
 
-    arts_off_confirmed = a["poly_merged"] - a["poly_overlap_confirmed"]
     totals = {
-        "conservative": m["conservative"] + arts_off_confirmed,
-        "central": m["central"] + a["poly_out_domain"],
-        "inclusive": m["inclusive"] + a["poly_out_domain"] + a["box_out_domain"],
+        "conservative": m["conservative"] + a["add_conservative"],
+        "central": m["central"] + a["add_central"],
+        "inclusive": m["inclusive"] + a["add_inclusive"],
     }
     result = {"census_counts": n, "recall": args.recall, "recall_low": args.recall_low,
               "band_precision": {str(k): (None if np.isnan(x) else round(float(x), 4))
                                  for k, x in band_precision(v).items()},
-              "map_km2": m, "arts_km2": a, "arts_off_confirmed_km2": arts_off_confirmed,
+              "map_km2": m, "arts_km2": a,
               "total_km2": totals}
     Path(args.out).write_text(json.dumps(result, indent=2))
     for k, x in totals.items():
