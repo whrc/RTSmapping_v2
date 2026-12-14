@@ -11,8 +11,8 @@ Product facts it cites (tiers, outlines, the census) live in `south_products.md`
 | Estimate | Area | What it counts |
 |---|---|---|
 | **Conservative** | **354 km²** | Only slumps a person has confirmed: our confirmed slumps at their tight outline, plus ARTS slumps on ground our confirmed outlines do not cover. No allowance for slumps nobody has found. |
-| **Central** | **694 km²** | Our best estimate of the RTS area that exists in our domain, including the slumps the map missed, plus ARTS slumps outside our domain. |
-| **Inclusive** | **917 km²** | The same as central, but every doubtful call is resolved toward "slump", and the map is assumed to miss more. |
+| **Central** | **594 km²** | Our best estimate of the RTS area that exists in our domain, including the slumps the map missed, plus ARTS slumps outside our domain. Doubtful calls count as not slumps. |
+| **Inclusive** | **793 km²** | The same as central, but doubtful calls count at the rate reviewers confirm firm calls of the same model confidence, and the map is assumed to miss more. |
 
 A separate model-only figure, 1,037 km² for our domain alone, sits above the inclusive estimate
 (see *Cross-check*).
@@ -41,26 +41,31 @@ The three estimates are built from these parts (km²):
 | Part | Conservative | Central | Inclusive |
 |---|---|---|---|
 | Confirmed slumps | 181 (tight outline) | 313 (wide outline) | 313 (wide outline) |
-| `unsure` polygons (122 km² wide) | 0 | 58, weighted by precision | 122, all counted |
+| `unsure` polygons (122 km² wide) | 0 | 0 | 58, weighted by precision |
 | Unreviewed polygons (26 km² wide) | 0 | 0.6, weighted by precision | 0.6, weighted by precision |
 | Correction for missed slumps | none | ÷ 0.581 | ÷ 0.512 |
-| **Our map, after correction** | **181** | **640** | **851** |
+| **Our map, after correction** | **181** | **540** | **727** |
 | ARTS outlines inside our domain, off our confirmed slumps | 120 | — | — |
 | ARTS outlines outside our domain, off our polygons | 54 | 54 | 54 |
 | ARTS bounding boxes outside our domain, off ARTS outlines and our polygons | — | — | 12 |
-| **Total** | **354** | **694** | **917** |
+| **Total** | **354** | **594** | **793** |
 
 The same totals, grouped by how the area is known (km²):
 
 | How it is known | Conservative | Central | Inclusive |
 |---|---|---|---|
 | Seen and confirmed by a person (our census + ARTS) | 354 | 367 | 379 |
-| Seen, but the reviewer was unsure | 0 | 58 | 122 |
-| Statistical estimate (unreviewed polygons + missed slumps) | 0 | 269 | 416 |
+| Seen, but the reviewer was unsure | 0 | 0 | 58 |
+| Statistical estimate (unreviewed polygons + missed slumps) | 0 | 227 | 355 |
 
-**Precision weighting.** An `unsure` or unreviewed polygon counts by the share of area that the
-reviewers called `rts` among the decided polygons of the same model confidence. That share is
-0.89 at confidence ≥ 0.9, 0.30–0.36 at 0.65–0.9, about 0.10 at 0.5–0.65 and 0.02–0.05 below 0.5.
+**Precision weighting.** An unreviewed polygon, and in the inclusive estimate an `unsure` one,
+counts by the share of area that the reviewers called `rts` among the decided polygons of the same
+model confidence. That share is 0.89 at confidence ≥ 0.9, 0.30–0.36 at 0.65–0.9, about 0.10 at
+0.5–0.65 and 0.02–0.05 below 0.5.
+
+**Doubtful calls.** Heidi, who made about 30% of the census verdicts, reports that the `unsure`
+polygons are almost all not slumps. So the central estimate counts them as zero. The inclusive
+estimate keeps them at the firm-call rate above, which on her account is an upper bound.
 
 **Missed slumps.** The review only judges what the model found; it cannot see what the model
 missed. The correction divides by the map's recall on the held-out test region: the full
@@ -103,7 +108,7 @@ In order of how much each could move the answer.
    or later (4,299 slumps, 82 km²), our candidate polygons cover 50% of the area; for slumps mapped
    on 2016–2019 imagery the figure is 35%, and before 2016, 15%. Some of the older slumps will
    have stabilised by 2025 and should not be found, so this check is a floor on recall, not a
-   measurement. If the true recall is 0.45, the inclusive estimate becomes about **1,035 km²**.
+   measurement. If the true recall is 0.45, the inclusive estimate becomes about **890 km²**.
 2. **The recall correction assumes missed slumps are as large as found ones.** If the map mostly
    misses small slumps, dividing area by an object recall overstates the missing area. In the ARTS
    check the area share and the object share are close (39% and 37% outside training areas), which
@@ -113,9 +118,10 @@ In order of how much each could move the answer.
    matched human outlines better (median overlap, IoU, 0.76 against 0.62 for the tight one), so
    the tight outline probably undercounts slump size. Confirmed slumps where the model never
    reached 0.65 have no tight outline at all and add zero to the conservative estimate.
-4. **The `unsure` calls are not resolved.** 6,750 polygons, 122 km². This is the largest single
-   swing inside our map (0, 58 or 122 km²). An adjudication pass with a second imagery source is
-   planned but not done.
+4. **The `unsure` calls are not resolved.** 6,750 polygons, 122 km². Counting them as not slumps
+   rests on a reviewer's report, not on a measurement; if they were confirmed at the firm-call rate,
+   the central estimate would rise by about 100 km² (58 km², divided by the recall). An adjudication
+   pass with a second imagery source is planned but not done.
 5. **Reviewers agree only moderately.** On 63 polygons judged by two different reviewers, Cohen's
    κ is 0.53 (71% raw agreement). Most disagreements are between `unsure` and a firm verdict; direct
    `rts`/`false` flips are rare (10 of 222 against the 2026-07 QC pass).
@@ -141,7 +147,7 @@ area of **1,037 km²** (`deliverables/hsf_slides/data/south_rts_summary.md`). It
 threshold and no review, and it includes weak signal that never became a polygon. It was calibrated
 on validation tiles where about one tile in twenty contains a slump; across our domain the share is
 far lower, so small probabilities spread over a vast empty area add up. No reviewer has checked it. I read it as an upper reference, not as a fourth estimate. Our central estimate for the
-same domain is 640 km².
+same domain is 540 km².
 
 ## Reproduce
 

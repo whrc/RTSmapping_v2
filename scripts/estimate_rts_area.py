@@ -9,10 +9,12 @@ The three numbers:
     conservative  confirmed slumps only, at their 0.65 core outline, no correction for
                   missed slumps; plus ARTS polygons (true outlines, not boxes or points)
                   on ground our confirmed outlines do not cover, anywhere ARTS mapped.
-    central       confirmed slumps at the 0.30 outline, plus `unsure` and unreviewed
-                  polygons weighted by the census precision of their probability band,
-                  divided by the test-region recall; plus ARTS polygons outside our domain.
-    inclusive     as central, but every `unsure` counts as a slump, the recall is the lower
+    central       confirmed slumps at the 0.30 outline, plus unreviewed polygons weighted by
+                  the census precision of their probability band, divided by the test-region
+                  recall; plus ARTS polygons outside our domain. `unsure` counts as not a
+                  slump: the reviewers report that the doubtful calls are almost all negatives.
+    inclusive     as central, but `unsure` polygons count at the census precision of their
+                  band (an upper bound, given the reviewers' report), the recall is the lower
                   end of its 95% interval, and ARTS bounding boxes outside our domain count.
 
 No ground is counted twice. ARTS records merge where they overlap, and ARTS adds only
@@ -106,9 +108,8 @@ def map_area_km2(df: pd.DataFrame, recall: float, recall_low: float) -> dict[str
         "unreviewed_weighted": (df.loc[none, "area_m2"] * w[none]).sum() * km2,
     }
     parts["conservative"] = parts["confirmed_core"]
-    parts["central"] = (parts["confirmed_wide"] + parts["unsure_weighted"]
-                        + parts["unreviewed_weighted"]) / recall
-    parts["inclusive"] = (parts["confirmed_wide"] + parts["unsure_wide"]
+    parts["central"] = (parts["confirmed_wide"] + parts["unreviewed_weighted"]) / recall
+    parts["inclusive"] = (parts["confirmed_wide"] + parts["unsure_weighted"]
                           + parts["unreviewed_weighted"]) / recall_low
     return {k: float(v) for k, v in parts.items()}
 

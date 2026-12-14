@@ -33,8 +33,8 @@ def test_map_area_three_numbers() -> None:
     assert m["conservative"] == pytest.approx(1.0)            # core of confirmed only
     assert m["unsure_weighted"] == pytest.approx(2 * 0.75)
     assert m["unreviewed_weighted"] == pytest.approx(4 * 0.75)
-    assert m["central"] == pytest.approx((3 + 1.5 + 3) / 0.5)
-    assert m["inclusive"] == pytest.approx((3 + 2 + 3) / 0.25)
+    assert m["central"] == pytest.approx((3 + 3) / 0.5)          # unsure counts as not a slump
+    assert m["inclusive"] == pytest.approx((3 + 1.5 + 3) / 0.25)  # unsure at band precision
     assert m["conservative"] < m["central"] < m["inclusive"]
 
 

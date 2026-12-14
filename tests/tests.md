@@ -424,7 +424,7 @@ The three-number RTS area estimate (`scripts/estimate_rts_area.py`, spec `post-i
 | Test | Checks | Strictness |
 |---|---|---|
 | `test_band_precision_area_weighted_and_filled_from_above` | Precision is rts area / (rts + false) area per max_prob band; an empty band takes the nearest decided band above it | real |
-| `test_map_area_three_numbers` | Conservative = confirmed core; central/inclusive weight unsure and unreviewed and divide by recall; ordering conservative < central < inclusive | real — the arithmetic of the three numbers |
+| `test_map_area_three_numbers` | Conservative = confirmed core; central counts unsure as not a slump, inclusive weights it by band precision; both weight unreviewed and divide by recall; ordering conservative < central < inclusive | real — the arithmetic of the three numbers |
 | `test_dissolve_overlaps_counted_once` | Overlapping ARTS records merge into one footprint, counted once | real — ARTS de-duplication |
 | `test_outside_domain_keeps_only_the_outer_pieces` | Only the parts of footprints outside the domain are kept; a footprint crossing the edge is clipped | real |
 | `test_area_not_covered_with_overlapping_covers` | Ground under two overlapping cover shapes is subtracted once | real — de-duplication primitive |
