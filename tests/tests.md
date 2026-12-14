@@ -417,6 +417,18 @@ Scoring of the **shipped adaptive product rule** (`scripts/score_product_rule.py
 | `test_load_product_constants_reads_the_shipped_rule` | `ast` reader returns `TIER_BOUNDS==(0.45,0.65)` / `CANDIDATE_MAX_AREA_M2==500.0` from `export_south_products.py` without importing it (geopandas absent from the image) | real — SSoT guard |
 | `test_load_product_constants_raises_on_missing_name` | Missing constant → `KeyError`, never a silent local fallback | real — SSoT guard |
 
+### [test_estimate_rts_area.py](test_estimate_rts_area.py)
+
+The three-number RTS area estimate (`scripts/estimate_rts_area.py`, spec `post-inference/rts_area_estimate.md`). Synthetic boxes and a four-row census, no GCS.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_band_precision_area_weighted_and_filled_from_above` | Precision is rts area / (rts + false) area per max_prob band; an empty band takes the nearest decided band above it | real |
+| `test_map_area_three_numbers` | Conservative = confirmed core; central/inclusive weight unsure and unreviewed and divide by recall; ordering conservative < central < inclusive | real — the arithmetic of the three numbers |
+| `test_dissolve_overlaps_counted_once` | Overlapping ARTS records merge into one footprint, counted once | real — ARTS de-duplication |
+| `test_split_by_domain_clips_straddling_piece` | A footprint crossing the domain edge is split by area, inside and outside | real |
+| `test_overlap_area_sums_pairwise_intersections` | Overlap of two disjoint sets equals the sum of pairwise intersections | real |
+
 ### [test_gt_mmu_scoring.py](test_gt_mmu_scoring.py)
 
 Minimum Mapping Unit (sub-MMU positive → ignore) *metric/loss semantics* — validates the data-v1.1 fix composing through the existing 255-ignore machinery (the primitive itself is covered by `test_label_cleaning.py`). Synthetic, CPU-only; imports `training.metrics` → torch + `losses` (test deps).

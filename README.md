@@ -77,6 +77,7 @@ The 2025 Q3 pan-Arctic South run produced a tiered product family in
 | [post-inference/post-inference.md](post-inference/post-inference.md) | Post-processing, QC, evaluation, threshold tuning *(spec complete; multi-scale fusion deferred)* |
 | [post-inference/south_products.md](post-inference/south_products.md) | **Product-catalog SSoT** — every shipped South product: provenance, decode, tier table, caveats |
 | [post-inference/arcgis_south_products.md](post-inference/arcgis_south_products.md) | How to download and open the South products in ArcGIS Pro |
+| [post-inference/rts_area_estimate.md](post-inference/rts_area_estimate.md) | Total RTS area as a range (conservative / central / inclusive) for carbon upscaling, with its limitations |
 | [deliverables/README.md](deliverables/README.md) | ADC/PDG handover doc — submission manifest, WMTS tiling convention, methods, attribute dictionary |
 | [interannual_inference/README.md](interannual_inference/README.md) | **Multi-year run runbook** — the year × stage table, human gates, state/logs, alerting |
 | [planetscope-download/README.md](planetscope-download/README.md) | Planet basemap acquisition runbook (Heidi runs this; API key, supervisor, status) |
