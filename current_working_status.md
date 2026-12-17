@@ -79,6 +79,10 @@ and ignore regions: 1,691 census rts confirm known slumps; 20 census false sit o
 window). Plan `mining/D4.0/plan/2026-11-20/` and the 62-batch categorisation manifest are in the
 bucket; the :8080 campaign deployed 2026-11-20. Next: the pilot (categorise ~100 TPs, stage with
 `--limit`, `check_data.py`).
+Re-selected 2026-12-17 on 172 census batches (34,400 polygons) with `--previous`: plan
+`mining/D4.0/plan/2026-12-17/`, 11,817 hard-negative windows (10,422 delta, 1,395 held-out;
+all 9,067 earlier ones kept) and 9,992 positive windows, 12,413 TPs in the queue. Hard negatives are
+still unstaged. The :8080 manifest has not had `--append` for the new queue items yet.
 
 **Compute after PDG — plan adopted 2026-11-19.** Runbook `computing/gpu_operations.md`; prices,
 quota and the cost model `computing/infrastructure.md` §3a/§5. Decisions (2026-11-18): no fixed
