@@ -44,11 +44,13 @@ import pandas as pd
 import rasterio
 import yaml
 from rasterio.transform import from_bounds
+from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from data import mining as mn  # noqa: E402
 from data.splits import load_metadata  # noqa: E402
+from review.crops import crop_bounds  # noqa: E402
 from scripts.check_versions import subset_root  # noqa: E402
 from scripts.merge_review_verdicts import merge_verdicts, read_verdicts  # noqa: E402
 from scripts.mine_select import load_census, load_pool, load_regions, localize  # noqa: E402
@@ -163,6 +165,9 @@ def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Seri
         raise ValueError(f"{int(leak.sum())} delta windows touch a val/test region")
 
     census = census.assign(category=census["rts_id"].map(categories))
+    # What the reviewer saw of each categorised polygon: the wide crop of the review app (§5).
+    views = gpd.GeoSeries([box(*crop_bounds(g.bounds)[1]) for g in
+                           census.loc[census["category"].notna(), "geometry"]], crs=3857)
     todo, labels, info = [], {}, {}
     adjust_rows = []
     for t in active.itertuples():
@@ -182,6 +187,8 @@ def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Seri
         used = inside[(inside["category"] == "asis") | inside["rts_id"].isin(edits)]
         # Without a usable outline inside, no pixel can be 1: skip the rasterisation.
         lab = mn.rasterize_label(b, mn.label_shapes(b, sub, edits, params)) if len(used) else None
+        if lab is not None:
+            lab = mn.ignore_unseen(lab, b, [v.bounds for v in views.iloc[views.sindex.query(win)]])
         if lab is None or (lab == 1).sum() < params.min_positive_px:
             skipped["few_ones"] += 1
             continue

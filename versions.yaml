@@ -72,6 +72,12 @@ subsets:
     gcs_root: gs://rts-arctic-us/training/v1.0
     splits: true
     sha256: c876dda208e690c22c6163e1aa072d148a2d39aacc79fa51defd1b0f856bac14   # 2026-12-22, 24,053 files
+  - name: 2025q3_south_neg_20261222
+    meaning: Hard negatives of the 2025 South review census (2025 PlanetScope + S2 NDVI) — windows around verified false positives, decided automatically (plan 2026-12-17).
+    heldout_from: D1.0
+  - name: 2025q3_south_pos_poly_20261222
+    meaning: Positives of the 2025 South review census, reviewed per label (re-visit batches b00000-b00003) — asis outlines are 1; drop, unedited adjust and ground outside the reviewed view are 255.
+    heldout_from: D1.0
 
 data:
   - id: D0.1

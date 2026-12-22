@@ -1436,6 +1436,7 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 | `test_stage_writes_one_kind_into_main_and_holdout_laid_out_like_d1` | `<subset>/main` and `<subset>/holdout`; RGB 3×uint8, EXTRA 1×float32, EPSG:3857 at 4.777 m; Tile_ID = geohash of the centroid + `_2025`; `Version` = the subset name; counts | real |
 | `test_negatives_are_staged_as_their_own_subset_without_label_files` | `--kind negative` writes only negatives, no label dir, no positive subset, no adjust list | real |
 | `test_positive_labels_follow_categories_and_edits` | an edited polygon is labelled as drawn; `category` and `UIDs` provenance | real |
+| `test_ground_outside_the_reviewed_views_is_ignore` | a 20 px asis polygon judged on a 1.5 km view: inside the view the tile is background and label, outside it no 0 remains | real — the tile is wider than what the reviewer saw (§5) |
 | `test_unedited_adjust_polygons_go_to_the_adjust_list_and_are_not_staged` | adjust without edit → adjust_list.gpkg, tile skipped as `few_ones` | real — §8 |
 | `test_a_window_with_missing_imagery_is_dropped` | one NoData pixel drops the tile | real |
 | `test_staging_reports_drift_against_the_lineage_stats` | per-channel mean shift in σ of the fixed stats | real — §11 |
@@ -1523,6 +1524,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-22 — Unseen ground (`data/mining.md` §5): `+1` in `test_mining.py` (`ignore_unseen`) and `+1` in `test_mine_stage.py` (end to end through staging). Written before the code and seen failing. Green: 46 passed in the two files.
 - 2026-12-22 — Subsets (`versions.yaml` SCHEME 4): `+12` in `test_check_versions.py` (subset rules, `.venv` skip — `test_real_repo_is_clean` had been failing on a gitignored venv), new `test_subset_hash.py` (3), `+5` in `test_config.py` (`resolve_subset_roots`), `+1` each in `test_mining.py` and `test_mine_select.py` (year-aware window ids); `test_mine_stage.py` rewritten for one subset per staging (11: `main`/`holdout` folders, `<geohash>_<year>` ids, one kind, increments, no overwrite, the registry guard) — the pool-collision test is gone because a window already staged for that year is now skipped, not an error. Written before the code and seen failing. Green: 112 passed across the versions, hash, config and mining files (geopandas env without torch). Not run here: `test_mlflow_utils.py` (no `mlflow` locally) — `run_summary.json` gained `data_version` and `data_roots`, untested.
 
 - 2026-11-27 — Re-visit buttons in two rows (verdict `1 2 3`, label for RTS `Q W E`): `test_review_app.py` config tests now pin `verdict_row` / `label_row`, and the index test checks both boxes. The key behaviour lives in page JS that pytest does not run; it was checked by headless-Chrome screenshots of a fresh item, a label, a verdict change and its undo, and the verdict app. Green: 188 passed across the review, mining, merge and versions files.

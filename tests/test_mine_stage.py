@@ -16,6 +16,7 @@ import rasterio
 
 from data import mining as mn
 from data.splits import load_metadata
+from review.crops import crop_bounds
 from scripts import mine_stage as st
 from tests.test_mine_select import POOL, REGIONS, census_of, run
 from tests.test_mining import px_box
@@ -101,6 +102,26 @@ def test_positive_labels_follow_categories_and_edits(plan, tmp_path):
     assert (lab == 1).sum() == 40 * 40 and 255 not in np.unique(lab)
     assert md.loc["2", "category"] == "adjusted" and md.loc["1", "category"] == "asis"
     assert md.loc["1", "UIDs"] == "1"
+
+
+def test_ground_outside_the_reviewed_views_is_ignore(tmp_path):
+    """A small polygon is judged on a 1.5 km view; the tile is 2.4 km. The rest was never seen."""
+    census = census_of([(1, "rts", 0.5, px_box(1000, 1000, 20, 20))])
+    tiles, *_ = run(census)
+    st.stage(tiles, census, pd.Series({1: "asis"}), {}, P, fake_pixels(()), tmp_path, POS, "positive",
+             2025, pool_ids=set(), regions=REGIONS, heldout={"ValC"}, stats=STATS)
+    md = load_metadata(tmp_path / POS / "main" / "metadata.csv")
+    with rasterio.open(tmp_path / POS / "main" / "labels" / f"{md['Tile_ID'].iloc[0]}.tif") as src:
+        lab, win = src.read(1), src.bounds
+    view = crop_bounds(census.geometry.iloc[0].bounds)[1]
+    px = lambda v, lo: int(round((v - lo) / mn.RESOLUTION_M))          # noqa: E731
+    c0, c1 = max(px(view[0], win.left), 0), min(px(view[2], win.left), 512)
+    r0, r1 = max(px(win.top, view[3]), 0), min(px(win.top, view[1]), 512)
+    inside = np.zeros((512, 512), dtype=bool)
+    inside[r0:r1, c0:c1] = True
+    assert 0 < inside.mean() < 0.5
+    assert 0 not in np.unique(lab[~inside]) and (lab[inside] == 0).mean() > 0.9
+    assert (lab == 1).sum() >= P.min_positive_px
 
 
 def test_unedited_adjust_polygons_go_to_the_adjust_list_and_are_not_staged(plan, tmp_path):

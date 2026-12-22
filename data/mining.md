@@ -78,6 +78,12 @@ differently without restaging.
 
 Painted in the order 0, then 1, then 255, so ignore always wins.
 
+**Ground the reviewer did not see.** Categorisation (§8) shows a view centred on one polygon — the
+review app's wide crop, a square of max(1.5 km, 10 × the polygon's extent)
+(`review.crops.crop_bounds`) — not the tile, which is 2.4 km across. A background pixel of a positive
+tile that lies outside the wide crop of every categorised polygon is 255: nobody checked it for a
+slump the model missed. Labels of 1 and 255 are unchanged.
+
 **Ring.** w = clip(0.15·R, 2, 8) px, R the polygon's equivalent radius in pixels; the ring is the
 polygon dilated by w minus the polygon eroded by w (the core). On Test-Realistic the 0.30 outlines
 match the reference polygons at a median IoU of 0.73–0.76 (`docs/experiment_ledger.md`, family J,

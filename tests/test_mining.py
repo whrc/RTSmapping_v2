@@ -283,6 +283,20 @@ def test_an_edit_that_leaves_the_window_falls_back_to_ignore():
 # --------------------------------------------------------------------------
 # census
 # --------------------------------------------------------------------------
+def test_background_no_reviewer_saw_becomes_ignore():
+    """Outside every reviewed view a 0 is unchecked ground: 255. Labels of 1 and 255 stay."""
+    g = px_box(100, 100, 40, 40)
+    lab = label_of(polys([(1, "rts", g)]), {1: "asis"})
+    half = mn.window_bounds(IX0, IY0)
+    left = (half[0], half[1], half[0] + mn.TILE_M / 2, half[3])       # the west half was on screen
+    out = mn.ignore_unseen(lab, WIN, [left])
+    assert (out[:, :256] == lab[:, :256]).all()                       # seen: unchanged
+    assert set(np.unique(out[:, 256:])) == {255}                      # unseen background
+    assert (out == 1).sum() == (lab == 1).sum()
+    assert (mn.ignore_unseen(lab, WIN, []) != 0).all()                # no view at all: no background
+    assert (mn.ignore_unseen(lab, WIN, [WIN]) == lab).all()
+
+
 def test_census_status_marks_disputes_and_unreviewed():
     ids = pd.Series([1, 2, 3, 4])
     merged = pd.DataFrame({"rts_id": [1, 2, 3], "qc_verdict": ["rts", "false", "rts"],

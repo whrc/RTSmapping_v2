@@ -400,6 +400,30 @@ def rasterize_label(bounds: tuple[float, float, float, float],
                               fill=0, dtype="uint8")
 
 
+def ignore_unseen(label: np.ndarray, bounds: tuple[float, float, float, float],
+                  views: Iterable[tuple[float, float, float, float]]) -> np.ndarray:
+    """Background that no reviewer saw becomes ignore (§5).
+
+    Categorisation shows a view centred on one polygon, not the tile. A 0 outside every
+    such view was never checked for a missed slump, so it is 255; 1 and 255 are kept.
+
+    Args:
+        label: a positive tile's label from `rasterize_label`.
+        bounds: the window.
+        views: EPSG:3857 bounds of the review views that touch the window.
+
+    Returns:
+        A new label array.
+    """
+    shapes = [(box(*v), 1) for v in views]
+    seen = (features.rasterize(shapes, out_shape=label.shape, fill=0, dtype="uint8",
+                               transform=from_bounds(*bounds, TILE_PX, TILE_PX))
+            if shapes else np.zeros(label.shape, dtype=np.uint8))
+    out = label.copy()
+    out[(seen == 0) & (label == 0)] = 255
+    return out
+
+
 # --------------------------------------------------------------------------
 # census (§3, §12)
 # --------------------------------------------------------------------------
