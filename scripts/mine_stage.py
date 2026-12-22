@@ -1,22 +1,26 @@
-"""Stage: a plan + categorisation + adjustments → the delta and held-out training roots.
+"""Stage: a plan + categorisation + adjustments → one subset (main/ and holdout/ roots).
 
-The only freeze of the mining pipeline (data/mining.md §10): each staging is one data id in
-`versions.yaml`. For every active window of the plan, the label comes from the current census
-and categorisation verdicts (§5) and the pixels from the year's quads and S2 composites through
+The only freeze of the mining pipeline (data/mining.md §10): each staging writes one subset,
+registered by name in `versions.yaml` before it is staged (SCHEME 4). One staging holds one
+kind (negative or positive) and only the windows no earlier subset of that imagery year
+holds. For every such window the label comes from the current census and categorisation
+verdicts (§5) and the pixels from the year's quads and S2 composites through
 `inference.tiles` — the pixels the model scored (CLAUDE.md Rule 3).
 
 Outputs (into --out):
-    <data id>_delta/, <data id>_holdout/   PLANET-RGB/ EXTRA/ labels/ metadata.csv version.json
-    adjust_list.gpkg    `adjust` polygons with no edit yet, and their windows (§8)
-    stage_report.json   counts, skips by reason, drift against the lineage stats (§11)
+    <subset>/main/, <subset>/holdout/   PLANET-RGB/ EXTRA/ labels/ metadata.csv version.json
+    <subset>/stage_report.json          counts, skips by reason, drift against the lineage stats (§11)
+    adjust_list.gpkg                    `adjust` polygons with no edit yet, and their windows (§8)
 
-Upload the roots with `gcloud storage rsync`, then run `scripts/check_data.py` over all roots.
+After the positives review (§12) upload `<subset>/` under `subsets_root`, record its hash
+(`scripts/subset_hash.py`) and add its two roots to `pool.roots` of the mining config.
 
 Spec: data/mining.md.
 
 Usage:
-    python scripts/mine_stage.py --config configs/mining/D4.0.yaml \\
-        --plan /outputs/mining/D4.0/plan --out /outputs/mining/D4.0/staged [--limit 100]
+    python scripts/mine_stage.py --config configs/mining/2025q3_south.yaml \\
+        --plan /outputs/mining/D4.0/plan --out /outputs/mining/D4.0/staged \\
+        --subset 2025q3_south_neg_<yyyymmdd> --kind negative [--limit 100]
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from data import mining as mn  # noqa: E402
 from data.splits import load_metadata  # noqa: E402
+from scripts.check_versions import subset_root  # noqa: E402
 from scripts.merge_review_verdicts import merge_verdicts, read_verdicts  # noqa: E402
 from scripts.mine_select import load_census, load_pool, load_regions, localize  # noqa: E402
 from utils.logging import setup_logging  # noqa: E402
@@ -53,6 +58,8 @@ logger = logging.getLogger(__name__)
 
 Pixels = Callable[[list[tuple[float, float, float, float]]],
                   Iterable[tuple[np.ndarray, np.ndarray, np.ndarray]]]
+# The plan's `root` column (delta = outside every val/test region) → folder inside a subset.
+FOLDER = {"delta": "main", "holdout": "holdout"}
 
 
 # --------------------------------------------------------------------------
@@ -110,10 +117,10 @@ def _write(path: Path, array: np.ndarray, bounds: tuple[float, ...], dtype: str,
 
 def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Series,
           edits: dict[int, list[tuple[object, int]]], params: mn.MiningParams, pixels: Pixels,
-          out: Path, data_id: str, year: int, pool_ids: set[str], regions: gpd.GeoDataFrame,
-          heldout: set[str], stats: dict, snapshot: dict | None = None,
+          out: Path, subset: str, kind: str, year: int, pool_ids: set[str],
+          regions: gpd.GeoDataFrame, heldout: set[str], stats: dict, snapshot: dict | None = None,
           provenance: dict | None = None, limit: int | None = None) -> dict:
-    """Write the delta and held-out roots of one plan (data/mining.md §5, §9, §12).
+    """Write one subset — its main and held-out roots — from a plan (data/mining.md §5, §9, §12).
 
     Args:
         tiles: the plan's tiles.gpkg.
@@ -122,94 +129,98 @@ def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Seri
         edits: validated ArcGIS edits (`edits_from`).
         params: mining parameters.
         pixels: maps a list of window bounds to (rgb float32 (3,H,W), nodata (H,W), ndvi (H,W)).
-        out: output directory; roots are `<data_id>_delta` and `<data_id>_holdout`.
-        data_id, year: written to metadata and version.json.
-        pool_ids: Tile_IDs of every existing root.
+        out: output directory; roots are `<subset>/main` and `<subset>/holdout`.
+        subset: the subset's registered name; written to metadata (`Version`) and version.json.
+        kind: `negative` or `positive` — the one kind this subset holds.
+        year: imagery year; staged Tile_IDs are `<window geohash>_<year>`.
+        pool_ids: Tile_IDs of every existing root; a window one of them holds for this year
+            is skipped, so a later freeze holds only new tiles.
         regions, heldout: for the leakage check.
         stats: the lineage's normalization_stats.json, for the drift report.
         snapshot: hashes of the census and categorisation verdicts used.
         provenance: extra version.json fields (git sha, config hash).
-        limit: stage at most this many tiles of each kind, in rank order (a pilot).
+        limit: stage at most this many tiles, in rank order (a pilot).
 
     Returns:
         The stage report.
 
     Raises:
-        ValueError: on a Tile_ID collision or a delta window touching a held-out region.
+        FileExistsError: when the subset's folder exists (a subset is never overwritten).
+        ValueError: on a delta window touching a held-out region.
     """
-    active = tiles[tiles["active"].astype(bool)].sort_values("rank")
-    clash = sorted(set(active["tile_id"]) & set(pool_ids))
-    if clash:
-        raise ValueError(f"{len(clash)} Tile_IDs collide with existing roots: {clash[:5]}")
+    if (out / subset).exists():
+        raise FileExistsError(f"{out / subset} exists — a subset is never overwritten; "
+                              f"register a new name (a letter suffix for a second freeze that day)")
+    skipped: Counter = Counter()
+    active = tiles[tiles["active"].astype(bool) & (tiles["kind"] == kind)].sort_values("rank")
+    staged = active["tile_id"].isin(mn.taken_windows(pool_ids, year))
+    if staged.any():
+        skipped["already_staged"] = int(staged.sum())
+        active = active[~staged]
     delta = active[active["root"] == "delta"]
     leak = mn.touches_regions([tuple(b) for b in delta.geometry.bounds.to_numpy()], regions, heldout)
     if leak.any():
         raise ValueError(f"{int(leak.sum())} delta windows touch a val/test region")
 
     census = census.assign(category=census["rts_id"].map(categories))
-    skipped: Counter = Counter()
     todo, labels, info = [], {}, {}
     adjust_rows = []
-    for kind, group in active.groupby("kind", sort=False):
-        n_kind = 0
-        for t in group.itertuples():
-            if limit is not None and n_kind >= limit:
-                break
-            b = mn.window_bounds(t.ix, t.iy)
-            if kind == "negative":
-                todo.append(t)
-                info[t.tile_id] = ("", "")
-                n_kind += 1
-                continue
-            win = t.geometry
-            sub = census.iloc[census.sindex.query(win)]
-            inside = sub[(sub["status"] == "rts") & sub.within(win)]
-            for r in inside[(inside["category"] == "adjust") & ~inside["rts_id"].isin(edits)].itertuples():
-                adjust_rows.append({"rts_id": int(r.rts_id), "tile_id": t.tile_id, "rank": int(t.rank),
-                                    "RegionName": t.RegionName, "geometry": r.geometry})
-            used = inside[(inside["category"] == "asis") | inside["rts_id"].isin(edits)]
-            # Without a usable outline inside, no pixel can be 1: skip the rasterisation.
-            lab = mn.rasterize_label(b, mn.label_shapes(b, sub, edits, params)) if len(used) else None
-            if lab is None or (lab == 1).sum() < params.min_positive_px:
-                skipped["few_ones"] += 1
-                continue
-            kinds = sorted({"adjusted" if i in edits else "asis" for i in used["rts_id"]})
-            info[t.tile_id] = (",".join(map(str, sorted(used["rts_id"]))), ",".join(kinds))
-            labels[t.tile_id] = lab
+    for t in active.itertuples():
+        if limit is not None and len(todo) >= limit:
+            break
+        b = mn.window_bounds(t.ix, t.iy)
+        if kind == "negative":
             todo.append(t)
-            n_kind += 1
+            info[t.tile_id] = ("", "")
+            continue
+        win = t.geometry
+        sub = census.iloc[census.sindex.query(win)]
+        inside = sub[(sub["status"] == "rts") & sub.within(win)]
+        for r in inside[(inside["category"] == "adjust") & ~inside["rts_id"].isin(edits)].itertuples():
+            adjust_rows.append({"rts_id": int(r.rts_id), "tile_id": t.tile_id, "rank": int(t.rank),
+                                "RegionName": t.RegionName, "geometry": r.geometry})
+        used = inside[(inside["category"] == "asis") | inside["rts_id"].isin(edits)]
+        # Without a usable outline inside, no pixel can be 1: skip the rasterisation.
+        lab = mn.rasterize_label(b, mn.label_shapes(b, sub, edits, params)) if len(used) else None
+        if lab is None or (lab == 1).sum() < params.min_positive_px:
+            skipped["few_ones"] += 1
+            continue
+        kinds = sorted({"adjusted" if i in edits else "asis" for i in used["rts_id"]})
+        info[t.tile_id] = (",".join(map(str, sorted(used["rts_id"]))), ",".join(kinds))
+        labels[t.tile_id] = lab
+        todo.append(t)
 
     channels = ["R", "G", "B", "ndvi"]
     ref = dict(zip(channels, zip(stats["rgb"]["mean"] + stats["extra"]["mean"],
                                  stats["rgb"]["std"] + stats["extra"]["std"])))
     acc = {c: [0.0, 0.0, 0] for c in channels}
-    rows: dict[str, list[dict]] = {"delta": [], "holdout": []}
+    rows: dict[str, list[dict]] = {"main": [], "holdout": []}
     bounds = [mn.window_bounds(t.ix, t.iy) for t in todo]
     for t, b, (rgb, nodata, ndvi) in zip(todo, bounds, pixels(bounds)):
         if nodata.any():
             skipped["nodata"] += 1
             continue
-        root = out / f"{data_id}_{t.root}"
-        _write(root / "PLANET-RGB" / f"{t.tile_id}.tif", np.clip(np.round(rgb), 0, 255), b, "uint8")
-        _write(root / "EXTRA" / f"{t.tile_id}.tif", ndvi, b, "float32", nodata=float("nan"))
-        if t.kind == "positive":
-            _write(root / "labels" / f"{t.tile_id}.tif", labels[t.tile_id], b, "uint8")
+        root, sid = out / subset / FOLDER[t.root], mn.staged_tile_id(t.tile_id, year)
+        _write(root / "PLANET-RGB" / f"{sid}.tif", np.clip(np.round(rgb), 0, 255), b, "uint8")
+        _write(root / "EXTRA" / f"{sid}.tif", ndvi, b, "float32", nodata=float("nan"))
+        if kind == "positive":
+            _write(root / "labels" / f"{sid}.tif", labels[t.tile_id], b, "uint8")
         for c, x in zip(channels, [rgb[0], rgb[1], rgb[2], ndvi]):
             v = x[np.isfinite(x)].astype(np.float64)
             acc[c][0] += v.sum()
             acc[c][1] += (v * v).sum()
             acc[c][2] += v.size
         uids, category = info[t.tile_id]
-        rows[t.root].append({
-            "Tile_ID": t.tile_id, "centroid_lat": t.centroid_lat, "centroid_lon": t.centroid_lon,
-            "TrainClass": t.kind, "RegionName": t.RegionName, "UIDs": uids, "Version": data_id,
+        rows[FOLDER[t.root]].append({
+            "Tile_ID": sid, "centroid_lat": t.centroid_lat, "centroid_lon": t.centroid_lon,
+            "TrainClass": t.kind, "RegionName": t.RegionName, "UIDs": uids, "Version": subset,
             "year": year, "track": "positive" if t.kind == "positive" else "hard_negative",
             "seed_rts_ids": t.seed_rts_ids, "seed_max_prob": t.seed_max_prob, "category": category,
             "region_value": t.region_value, "snapshot": (snapshot or {}).get("census", "")})
 
     counts = {}
-    for root_kind, rs in rows.items():
-        root = out / f"{data_id}_{root_kind}"
+    for folder, rs in rows.items():
+        root = out / subset / folder
         md = pd.DataFrame(rs, columns=["Tile_ID", "centroid_lat", "centroid_lon", "TrainClass",
                                        "RegionName", "UIDs", "Version", "year", "track",
                                        "seed_rts_ids", "seed_max_prob", "category", "region_value",
@@ -218,9 +229,9 @@ def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Seri
         md.to_csv(root / "metadata.csv", index=False)
         load_metadata(root / "metadata.csv")  # the loader's own schema check
         n = md["TrainClass"].value_counts()
-        counts[root.name] = {"positive": int(n.get("positive", 0)), "negative": int(n.get("negative", 0))}
+        counts[folder] = {"positive": int(n.get("positive", 0)), "negative": int(n.get("negative", 0))}
         (root / "version.json").write_text(json.dumps({
-            "data_id": data_id, "root": root_kind, "year": year, "counts": counts[root.name],
+            "subset": subset, "folder": folder, "year": year, "counts": counts[folder],
             "snapshot": snapshot or {}, "params": dataclasses.asdict(params),
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             **(provenance or {})}, indent=2), encoding="utf-8")
@@ -267,19 +278,46 @@ def _read_pixels(bounds: tuple[float, float, float, float]):
     return rgb, nodata, read_ndvi_tile(bounds, _S2)
 
 
+REGISTRY = Path(__file__).resolve().parent.parent / "versions.yaml"
+
+
+def check_registered(subset: str, cfg: dict, registry: dict) -> None:
+    """Refuse a subset name the registry does not hold open for this census (versions.yaml SCHEME 4).
+
+    Raises:
+        ValueError: the name is unregistered, already frozen, of another source, or its
+            `heldout_from` is not the subset whose splits the config's pool reads.
+    """
+    by_name = {s["name"]: s for s in registry.get("subsets", [])}
+    entry = by_name.get(subset)
+    if entry is None:
+        raise ValueError(f"{subset} is not registered in versions.yaml — add its name there first")
+    if "sha256" in entry:
+        raise ValueError(f"{subset} is frozen (it has a sha256) — a fix is a new subset")
+    if not subset.startswith(f"{cfg['source']}_"):
+        raise ValueError(f"{subset} does not belong to this config's source {cfg['source']!r}")
+    base = subset_root(registry, by_name[entry["heldout_from"]])
+    if not cfg["pool"]["splits_yaml"].startswith(base):
+        raise ValueError(f"{subset} heldout_from {entry['heldout_from']} ({base}) is not where "
+                         f"pool.splits_yaml comes from ({cfg['pool']['splits_yaml']})")
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", required=True, type=Path)
     p.add_argument("--plan", required=True, type=Path, help="a mine_select.py output directory")
     p.add_argument("--out", required=True, type=Path)
-    p.add_argument("--limit", type=int, help="at most this many tiles of each kind (a pilot)")
+    p.add_argument("--subset", required=True, help="the subset's name, registered in versions.yaml")
+    p.add_argument("--kind", required=True, choices=["negative", "positive"])
+    p.add_argument("--limit", type=int, help="at most this many tiles (a pilot)")
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--cache", type=Path, help="where gs:// inputs are copied (default <out>/../cache)")
     args = p.parse_args(argv)
     setup_logging()
 
     cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    check_registered(args.subset, cfg, yaml.safe_load(REGISTRY.read_text(encoding="utf-8")))
     params = mn.MiningParams(**(cfg.get("params") or {}))
     cache = args.cache or args.out.parent / "cache"
     billing = cfg.get("billing_project")
@@ -329,12 +367,13 @@ def main(argv: list[str] | None = None) -> int:
     with ProcessPoolExecutor(args.workers, initializer=_init_reader,
                              initargs=(quad_csv, s2_csv, rewrite)) as ex:
         report = stage(tiles, census, categories, edits_from(adjusted), params,
-                       lambda bl: ex.map(_read_pixels, bl, chunksize=4), args.out, cfg["data_id"],
-                       cfg["year"], set(pool["Tile_ID"]), regions, heldout, stats,
+                       lambda bl: ex.map(_read_pixels, bl, chunksize=4), args.out, args.subset,
+                       args.kind, cfg["year"], set(pool["Tile_ID"]), regions, heldout, stats,
                        snapshot=snapshot, provenance={"git_sha": sha, "config": str(args.config)},
                        limit=args.limit)
     report["snapshot"] = snapshot
-    (args.out / "stage_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    (args.out / args.subset / "stage_report.json").write_text(json.dumps(report, indent=2),
+                                                              encoding="utf-8")
     logger.info("staged %s — skipped %s, adjust list %d, drift %s", report["counts"],
                 report["skipped"], report["adjust_list"],
                 {c: round(d["mean_shift_sigma"], 3) for c, d in report["drift"].items()})

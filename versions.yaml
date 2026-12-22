@@ -6,16 +6,34 @@
 #   1. Typed ids. Data = D<major>.<minor>, model = M<major>.<minor>, inference epoch = imagery year.
 #      "D1.1" and "M1.1" cannot be confused; every reference in the repo matches [DM]\d+\.\d+.
 #   2. MAJOR = what it is built from changed; MINOR = the same thing, refined.
-#        Data  MAJOR: new tiles/imagery, new bands, changed tiling/processing.
-#              MINOR: same tiles; labels, metadata or splits changed.
+#        Data  same MAJOR => same splits subset (4.) => same val/test tiles, so scores are comparable.
+#              MINOR: the train-only subsets changed. A higher number was minted later.
+#              A different MAJOR means "read `meaning`". D0.1-D3.0 predate this rule.
+#              Bands and normalization stats belong to the model recipe, not to a data id.
 #        Model MAJOR: new recipe (architecture, encoder, channels, loss) or the data MAJOR changed.
 #              MINOR: same recipe — retrain, new seeds, recalibration (threshold/temperature), data MINOR.
 #      Running a new year of imagery through the deployed model is a new epoch, not a new model id.
 #   3. Lineage lives in fields, not in the number: a model names its `data`, an epoch names its `model`.
+#   4. A data id is a list of subsets.
+#        Subset   one staged folder of tiles. Its name is its folder under `subsets_root`:
+#                 <source>_<kind>_<yyyymmdd>, plus a letter b-z for a second freeze on one day.
+#                 Register the name before staging; add `sha256` (scripts/subset_hash.py) after the
+#                 positives review and the upload. From then on no hashed file changes: a fix is a
+#                 new subset, which replaces the old one in the next data id.
+#                 `splits: true` marks a subset that carries splits.yaml and the val/test tiles.
+#                 Every other subset is train-only, holds main/ and holdout/, and names the splits
+#                 subset its held-out regions come from (`heldout_from`).
+#        Data id  a list of subsets, exactly one of them with splits. One (location, imagery year)
+#                 appears once in it. Mint it when a gated run or a deployment candidate first trains
+#                 on that list; the list never changes after that. From D4.0 on a data id is never
+#                 written into a path, a file name or metadata — those carry the subset name.
+#        Tile_ID  geohash-12 of the tile centre + "_" + imagery year; a bare id is 2024 imagery.
+#        Holdout  a run trains on every main/, or on every main/ and holdout/ (`data.holdout`).
+#                 A model id is the serving model (both); its gate scores come from main-only runs.
 #
 # POLICY
 #   - Mint a model id only for a deployment candidate. Experiments keep their ledger run name.
-#     Mint a data id for any dataset staged in a bucket.
+#     An experimental side dataset is a subset only; it gets a data id when it is adopted.
 #   - Ids are immutable: a superseded id keeps its number and changes `status`.
 #   - To add a version: add the entry here FIRST, then run `python scripts/check_versions.py`.
 #   - "v3" in older docs means the unscheduled next-model backlog; it gets an M id when it becomes a deployment candidate.
@@ -46,6 +64,15 @@ retired:
   v2.0: M1.0
   v2.1: M3.0
 
+subsets_root: gs://rts-arctic-us/training
+
+subsets:
+  - name: D1.0
+    meaning: The D1.0 folder (legacy folder name v1.0, not renamed) — train, val and test tiles, splits.yaml, the lineage's normalization stats.
+    gcs_root: gs://rts-arctic-us/training/v1.0
+    splits: true
+    sha256: c876dda208e690c22c6163e1aa072d148a2d39aacc79fa51defd1b0f856bac14   # 2026-12-22, 24,053 files
+
 data:
   - id: D0.1
     meaning: First model-v2 development dataset (the frozen phase-0c snapshot). Destroyed by an external in-place bucket rewrite on 2026-06-12.
@@ -61,7 +88,7 @@ data:
     meaning: First standard dataset (batch1+2+3, 2024 PlanetScope RGB, QC'd, leakage-free region split). Training data of the deployed model.
     status: current
     parent: D0.2
-    gcs_root: gs://rts-arctic-us/training/v1.0
+    subsets: [D1.0]
     doc: data/version.json
   - id: D1.1
     meaning: D1.0 tiles with three row-level label-correctness fixes (stored as a delta root over D1.0). Retained for the next modeling change.
@@ -84,7 +111,7 @@ data:
     doc: pretraining/pretraining.md
     physical: ["PRETRAIN_CORPUS under RTS_MODEL_V21/"]
   - id: D4.0
-    meaning: D1.0 plus tiles mined from the 2025 South review census (2025 PlanetScope + S2 NDVI) — hard negatives decided automatically, true positives categorised by hand. Delta root plus a held-out-region root.
+    meaning: D1.0 plus tiles mined from the 2025 South review census (2025 PlanetScope + S2 NDVI) — hard negatives decided automatically, true positives reviewed per label. Its mined subsets (2025q3_south_neg_*, 2025q3_south_pos_poly_*) are registered and listed here when staging starts; later freezes of the same census are D4.1, D4.2, ...
     status: candidate
     parent: D1.0
     doc: data/mining.md

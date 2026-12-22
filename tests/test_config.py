@@ -14,6 +14,7 @@ from utils.config import (
     TRAINING_TOP_LEVEL_KEYS,
     _deep_merge,
     load_config,
+    resolve_subset_roots,
     validate_training_config,
     vectorize_min_blob_px,
 )
@@ -145,3 +146,47 @@ def test_deployment_yaml_uses_the_renamed_key():
     cfg = load_config(Path(__file__).resolve().parent.parent / "configs" / "deployment.yaml")
     assert cfg["vectorize_min_blob_px"] == 2000
     assert "min_blob_size_px" not in cfg
+
+
+# ---- data.subsets_dir: a config's mined roots come from versions.yaml (SCHEME 4) ----
+REGISTRY = {
+    "subsets": [{"name": "D1.0", "splits": True, "gcs_root": "gs://b/training/v1.0"},
+                {"name": "s_neg_20261222", "heldout_from": "D1.0"},
+                {"name": "s_pos_poly_20261222", "heldout_from": "D1.0"}],
+    "data": [{"id": "D1.0", "subsets": ["D1.0"]},
+             {"id": "D1.1", "gcs_root": "gs://b/training/v1.1_delta"},
+             {"id": "D4.0", "subsets": ["D1.0", "s_neg_20261222", "s_pos_poly_20261222"]}],
+}
+
+
+def _data_cfg(**data):
+    return {"data": {"version": "D4.0", "subsets_dir": "/outputs/subsets", **data}}
+
+
+def test_subset_roots_are_resolved_from_the_registry():
+    """The gated run trains on every main/; `data.holdout` adds every holdout/. All train-only."""
+    gated = resolve_subset_roots(_data_cfg(), REGISTRY)["data"]
+    assert gated["additional_roots"] == ["/outputs/subsets/s_neg_20261222/main",
+                                         "/outputs/subsets/s_pos_poly_20261222/main"]
+    assert gated["train_only_roots"] == gated["additional_roots"]
+    serving = resolve_subset_roots(_data_cfg(holdout=True), REGISTRY)["data"]["additional_roots"]
+    assert serving == ["/outputs/subsets/s_neg_20261222/main", "/outputs/subsets/s_neg_20261222/holdout",
+                       "/outputs/subsets/s_pos_poly_20261222/main", "/outputs/subsets/s_pos_poly_20261222/holdout"]
+
+
+def test_a_config_without_subsets_dir_is_left_alone():
+    """Every existing config, and an experiment that lists its roots by hand."""
+    cfg = {"data": {"version": "D1.0", "additional_roots": ["/x"]}}
+    assert resolve_subset_roots(cfg, REGISTRY) == {"data": {"version": "D1.0", "additional_roots": ["/x"]}}
+    base_only = resolve_subset_roots({"data": {"version": "D1.0", "subsets_dir": "/s"}}, REGISTRY)["data"]
+    assert base_only["additional_roots"] == [] and base_only["train_only_roots"] == []
+
+
+@pytest.mark.parametrize("data, needle", [
+    ({"additional_roots": ["/x"]}, "both"),
+    ({"version": "none"}, "not a data id"),
+    ({"version": "D1.1"}, "no subsets"),
+], ids=["hand-listed-too", "unknown-id", "legacy-id"])
+def test_subset_roots_fail_loudly(data, needle):
+    with pytest.raises(ValueError, match=needle):
+        resolve_subset_roots(_data_cfg(**data), REGISTRY)

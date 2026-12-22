@@ -138,3 +138,63 @@ def test_history_and_run_configs_are_not_scanned(tmp_path):
                                        "docs/superpowers/plan.md": "v2.1\n",
                                        "configs/run.yaml": "# trained on v1.0\n"})
     assert cv.run(root) == []
+
+
+# ---- subsets: the frozen folders a data id is a list of (versions.yaml SCHEME 4) ----
+HASH = "a" * 64
+SUBSETS = {
+    "subsets_root": "gs://b/training",
+    "subsets": [
+        {"name": "D1.0", "gcs_root": "gs://b/training/v1.0", "splits": True, "sha256": HASH},
+        {"name": "2025q3_south_neg_20261222", "heldout_from": "D1.0", "sha256": HASH},
+        {"name": "2025q3_south_pos_poly_20261222", "heldout_from": "D1.0"},   # staged, not frozen yet
+    ],
+}
+
+
+def with_subsets(fn=lambda r: None) -> dict:
+    """GOOD with D1.0 as a one-subset list and a candidate D4.0 = D1.0 + two mined subsets."""
+    reg = copy.deepcopy({**GOOD, **SUBSETS})
+    reg["data"][0] = {"id": "D1.0", "status": "current", "subsets": ["D1.0"]}
+    reg["data"].append({"id": "D4.0", "status": "candidate", "parent": "D1.0",
+                        "subsets": ["D1.0", "2025q3_south_neg_20261222", "2025q3_south_pos_poly_20261222"]})
+    fn(reg)
+    return reg
+
+
+def test_registry_with_subsets_is_clean(tmp_path):
+    assert cv.run(make_repo(tmp_path, with_subsets())) == []
+
+
+def test_data_root_comes_from_the_splits_subset(tmp_path):
+    """baseline.yaml and data/version.json are checked against the splits subset's folder."""
+    base = {"data": {"data_root": "gs://b/training/v1.0", "normalization_stats_path": "gs://b/training/v1.0/n.json"},
+            "splits": {"regions_geojson": "gs://elsewhere/r.geojson"}}
+    files = {"configs/baseline.yaml": yaml.safe_dump(base),
+             "data/version.json": json.dumps({"version": "D1.0", "gcs_root": "gs://b/training/v1.0"})}
+    problems = cv.run(make_repo(tmp_path, with_subsets(), files))
+    assert len(problems) == 1 and "regions_geojson" in problems[0]
+
+
+@pytest.mark.parametrize("fn, needle", [
+    (lambda r: r["data"][-1]["subsets"].append("2025q3_south_pos_tile_20270101"), "is not a registered subset"),
+    (lambda r: r["subsets"].append(dict(r["subsets"][1])), "duplicate subset"),
+    (lambda r: r["subsets"][1].update(name="Census 2025"), "bad subset name"),
+    (lambda r: r["data"][-1].update(subsets=r["data"][-1]["subsets"][1:]), "exactly one subset with splits"),
+    (lambda r: r["subsets"][1].update(heldout_from="D9.9"), "heldout_from"),
+    (lambda r: r["subsets"][1].pop("heldout_from"), "heldout_from"),
+    (lambda r: r["subsets"][1].update(sha256="abc"), "sha256"),
+    (lambda r: r["data"][-1].update(status="superseded"), "has no sha256"),
+    (lambda r: (r["subsets"].append({"name": "D4.0", "gcs_root": "gs://b/training/x", "splits": True}),
+                r["data"].append({"id": "D4.1", "status": "candidate", "subsets": ["D4.0"]})),
+     "same MAJOR"),
+], ids=["unregistered", "dup-subset", "bad-name", "no-splits-subset", "heldout-mismatch", "heldout-missing",
+        "bad-hash", "unfrozen-beyond-candidate", "major-changes-splits"])
+def test_subset_rules_reject(tmp_path, fn, needle):
+    problems = cv.run(make_repo(tmp_path, with_subsets(fn)))
+    assert any(needle in p for p in problems), problems
+
+
+def test_virtualenvs_are_not_scanned(tmp_path):
+    root = make_repo(tmp_path, files={"deliverables/x/.venv/Lib/site-packages/pkg/a.py": "# v1.0 and D7.7\n"})
+    assert cv.run(root) == []

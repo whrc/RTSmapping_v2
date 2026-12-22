@@ -6,7 +6,7 @@ and what a staged root contains. It does not own the census protocol (`post-infe
 the version ids (`versions.yaml`), or training and evaluation of the mined data (a later spec).
 
 Supersedes `docs/future_work/mining_2025_tiles.md`. Code: `data/mining.py` (shared logic),
-`scripts/mine_select.py`, `scripts/mine_stage.py`; parameters in `configs/mining/<data id>.yaml`.
+`scripts/mine_select.py`, `scripts/mine_stage.py`; parameters in `configs/mining/<source>.yaml` (`2025q3_south.yaml`).
 
 ## 1. Why the census cannot be used as-is
 
@@ -38,13 +38,16 @@ rule below exists to keep those three facts from turning into wrong labels.
 ## 4. Windows
 
 - 512 × 512 px on the z15 pixel grid (4.7773 m, EPSG:3857), so `inference.tiles.read_tile` reads
-  without resampling. `Tile_ID` is the 12-character geohash of the window centre (data.md §3.2).
+  without resampling. A window's id is the 12-character geohash of its centre (data.md §3.2). The
+  staged `Tile_ID` adds the imagery year, `<geohash>_<year>`; a bare id is 2024 imagery (D1.0). The
+  plan and the review records keep the bare window id.
 - A coarse offset grid (`search_step_px`) is searched that keeps the seed's bounding box inside with
   ≥ `margin_px` on every side. Feasible windows are ranked by fewest census polygons cut by the edge,
   then fewest open (`unsure`/unreviewed) polygons, then distance to the seed, then a jitter seeded by
   (42, `rts_id`). Ranking uses bounding boxes; labels (§5) use exact geometry.
-- A window must lie wholly inside the year's quad index, and its `Tile_ID` must not exist in any
-  existing root. At staging any alpha = 0 pixel drops the tile.
+- A window must lie wholly inside the year's quad index, and no existing root may hold that window
+  for the same imagery year — the same ground in another year is a different tile. At staging any
+  alpha = 0 pixel drops the tile.
 - Positive seeds are placed first in queue order (§6), then negative seeds by `max_prob` descending
   (the model's most confident mistakes first). A seed whose bounding box lies inside an accepted
   window joins it; otherwise its best window with IoU ≤ `max_window_iou` against every accepted window
@@ -139,17 +142,23 @@ The overlap goes to `cross_check.csv`:
 ## 9. Held-out regions
 
 Val and test regions are major slump areas (2026-11-20: 929 census `rts` in val regions, 248 in test
-regions), so they are mined too. A window goes to the **held-out root** (`<data id>_holdout/`) when
-its footprint touches any val or test region polygon, or its region is a val or test region;
-otherwise to the **delta root** (`<data id>_delta/`).
+regions), so they are mined too. Every staged subset (§10) has two roots. A window goes to the
+**held-out root** (`<subset>/holdout/`) when its footprint touches any val or test region polygon, or
+its region is a val or test region; otherwise to the **main root** (`<subset>/main/`; the plan's
+`root` column calls it `delta`). The val and test regions are those of the subset's `heldout_from`
+in `versions.yaml` — D1.0's `splits.yaml`.
 
 Both roots are **train-only**: `data.train_only_roots` resolves every tile of a listed root to train,
 whatever its `RegionName`. So D1.0's `splits.yaml` never changes, and a region missing from it (the
 Aleutian Islands, `none`) needs no entry.
 
-- The **gated** model of a turn lists the delta root only; its numbers on held-out regions are the
-  ones reported.
-- The **serving** model lists both.
+- The **gated** model of a turn trains on the main roots only (`data.holdout: false`); its numbers
+  on held-out regions are the ones reported.
+- The **serving** model trains on both (`data.holdout: true`).
+- A training config does not list the roots. It names `data.version` and `data.subsets_dir` (the
+  local mirror of `subsets_root`); `utils.config.resolve_subset_roots` reads that data id's subsets
+  from `versions.yaml` and fills `data.additional_roots` and `data.train_only_roots`. The roots a run
+  read are recorded in its `run_summary.json`.
 - Val and test evaluation read the primary root only, so D1.0's Val-Realistic and Test-Realistic
   tiles never enter either model.
 
@@ -166,8 +175,10 @@ So selection takes the previous plan as input: accepted windows stay fixed (`Til
 seeds get new windows that avoid them, and every window's labels are recomputed from the current
 verdicts. The categorisation manifest grows by `build_review_manifest.py --append`, leaving every
 existing batch unchanged. Selection and categorisation re-run whenever census batches land.
-**Staging is the only freeze**: each staging gets a data id in `versions.yaml`, and re-staging later is
-a new id.
+**Staging is the only freeze**: each staging writes one **subset** (`versions.yaml` SCHEME 4) — one
+kind, negative or positive, and only the windows that no earlier subset of that imagery year holds.
+Its name is registered in `versions.yaml` before staging and its hash after the upload; from then on
+nothing in it changes. A correction is a new subset, which replaces the old one in the next data id.
 
 ## 11. Normalization
 
@@ -193,10 +204,13 @@ year whose `drift_check` trips is not mined until the cause is understood.
 | select | `scripts/mine_select.py` | `plan/`: `tiles.gpkg`, `queue.parquet`, `cross_check.csv`, `report.json` |
 | categorise | review app, `scripts/build_review_manifest.py --order-col rank --ascending --append` | verdict JSONLs |
 | adjust | ArcGIS (optional) | `adjusted.gpkg` |
-| stage | `scripts/mine_stage.py` | delta root + held-out root, `adjust_list.gpkg` |
+| stage | `scripts/mine_stage.py --subset <name> --kind negative\|positive` | `<subset>/main/` + `<subset>/holdout/`, `adjust_list.gpkg` |
 | review positives | not written yet | contact-sheet pages of every staged positive |
+| freeze | upload, then `scripts/subset_hash.py <name>` | the subset's `sha256` in `versions.yaml` |
 
-Plans live under `gs://rts-arctic-usw1/inference/<Y>q3_south/mining/<data id>/`.
+Plans live in the census's mining workspace in the bucket (`plan` in the config). The 2025 South
+workspace keeps its first name, `inference/2025q3_south/mining/D4.0/` — a path, not a version; a
+later census uses `inference/<run id>/mining/`.
 
 **Census parity, checked by `mine_select.py` before anything is selected.** The census it reads must
 match the VM's own record: every coverage item of every batch with a verdict file has exactly one
@@ -207,26 +221,27 @@ coverage verdict, so the decided count equals `/api/progress` `items_done` for t
 **A staged root** holds `PLANET-RGB/` (uint8, read by `inference.tiles.read_tile` with the year's quad
 index), `EXTRA/` (one band, NDVI, from `read_ndvi_tile` with the year's S2 index — a config asking for
 another band fails loudly), `labels/` (positives only), `metadata.csv` (required columns plus `year`,
-`track`, `seed_rts_ids`, `seed_max_prob`, `category`, `region_value`, `snapshot`) and `version.json`
-(git sha, config and snapshot hashes, counts). It has no `splits.yaml`: it is train-only (§9).
+`track`, `seed_rts_ids`, `seed_max_prob`, `category`, `region_value`, `snapshot`; `Version` is the
+subset's name) and `version.json` (subset, git sha, config and snapshot hashes, counts). It has no
+`splits.yaml`: it is train-only (§9).
 
 **QC, failing loudly:** data.md §8; positives have ≥ 10 px of 1; negatives have no label file; no
-`Tile_ID` collides across roots; no delta-root window touches a val or test region;
+`Tile_ID` collides across roots; no main-root window touches a val or test region;
 `scripts/check_data.py` over all roots.
 
 **Visual review of positives — a gate before training.** Every staged positive tile, in both roots, is
-rendered for a look by eye before any training config lists the roots: the RGB tile with its label
+rendered for a look by eye before the subset is uploaded and frozen: the RGB tile with its label
 drawn over it (1 and 255 told apart), a few hundred thumbnails to a page, so one page is checked at a
-glance. Negatives are not reviewed. No training config lists the delta or held-out root until the
-positives have been reviewed.
+glance. Negatives are not reviewed. No data id lists a subset until its positives have been
+reviewed.
 
 A **rejected** tile is a whole tile judged unfit for training on the contact sheet (a wrong-looking
 label, an unlabelled slump beside it, cloud or bad imagery) — not the per-polygon *drop* of §8. The
-review runs before upload and before the data id goes into `versions.yaml`, so a rejected tile is
-deleted from the local staged root and staging itself is not re-run. The record is kept in the plan
+review runs before upload and before the subset's hash goes into `versions.yaml`, so a rejected tile
+is deleted from the local staged root and staging itself is not re-run. The record is kept in the plan
 directory:
 
-- `review_rejected.csv`: `Tile_ID`, root (`delta` or `holdout`), an optional one-line reason;
+- `review_rejected.csv`: `Tile_ID`, root (`main` or `holdout`), an optional one-line reason;
 - the reviewed contact-sheet pages as they were, with the rejected tiles marked.
 
 The rejected tile files are not kept: the plan's `tiles.gpkg` holds every window, so a tile can be
@@ -236,7 +251,7 @@ re-rendered from the same plan.
 
 ```bash
 # select — re-run whenever census batches land; --previous keeps earlier windows (§10)
-python scripts/mine_select.py --config configs/mining/D4.0.yaml --out /outputs/mining/D4.0/plan_<date> \
+python scripts/mine_select.py --config configs/mining/2025q3_south.yaml --out /outputs/mining/D4.0/plan_<date> \
     [--previous /outputs/mining/D4.0/plan_<earlier date>]
 gcloud storage rsync --billing-project abruptthawmapping /outputs/mining/D4.0/plan_<date> <config plan>
 
@@ -244,19 +259,29 @@ gcloud storage rsync --billing-project abruptthawmapping /outputs/mining/D4.0/pl
 python scripts/build_review_manifest.py --attributes /outputs/mining/D4.0/plan_<date>/queue.parquet \
     --out manifest.parquet --order-col rank --ascending --n-replicates <5 % of new items> [--append]
 gcloud storage cp --billing-project abruptthawmapping manifest.parquet <config categorise.manifest>
-python scripts/build_revisit_outlines.py --config configs/mining/D4.0.yaml --out /outputs/mining/D4.0/outlines
+python scripts/build_revisit_outlines.py --config configs/mining/2025q3_south.yaml --out /outputs/mining/D4.0/outlines
 gcloud storage rsync --billing-project abruptthawmapping /outputs/mining/D4.0/outlines \
     gs://rts-arctic-usw1/<config categorise.prefix>/outlines
 MINING_PREFIX=inference/2025q3_south/mining/D4.0/categorise scripts/deploy_review_vm.sh
 #   after a later --append: `docker restart rts-mining` on the VM (the app reads the manifest at start)
 
-# stage — the freeze; --limit N for a pilot. Needs torch (inference.tiles): run in rts-train.
-python scripts/mine_stage.py --config configs/mining/D4.0.yaml --plan /outputs/mining/D4.0/plan_<date> \
-    --out /outputs/mining/D4.0/staged [--limit 100] [--workers 16]
+# stage — the freeze (§10). First add the subset's name to versions.yaml (`subsets:`) and run
+#   scripts/check_versions.py. One kind per subset; --limit N for a pilot. Needs torch
+#   (inference.tiles): run in rts-train.
+python scripts/mine_stage.py --config configs/mining/2025q3_south.yaml --plan /outputs/mining/D4.0/plan_<date> \
+    --out /outputs/mining/D4.0/staged --subset 2025q3_south_neg_<yyyymmdd> --kind negative \
+    [--limit 100] [--workers 16]
+#   add <subset>/main and <subset>/holdout to pool.roots of the config, so the next staging and the
+#   next selection skip these windows; then stage the positives the same way (--kind positive)
 #   give adjust_list.gpkg to ArcGIS
 
 # review positives — render every staged positive as contact sheets and look at them (§12);
-#   delete rejected tiles from the staged roots, keep review_rejected.csv + the pages in the plan dir.
-#   Only then upload <data id>_delta/ and <data id>_holdout/, and run scripts/check_data.py with both
-#   roots in data.additional_roots and data.train_only_roots
+#   delete rejected tiles from the staged subset, keep review_rejected.csv + the pages in the plan dir.
+
+# freeze — upload the subset, record its hash, then list it under its data id in versions.yaml
+gcloud storage rsync -r --billing-project abruptthawmapping /outputs/mining/D4.0/staged/<subset> \
+    gs://rts-arctic-us/training/<subset>
+python scripts/subset_hash.py <subset> --billing-project abruptthawmapping   # sha256 → versions.yaml
+#   run scripts/check_data.py on a config with data.version = that data id, data.subsets_dir = the
+#   local mirror of the subsets, and data.holdout: true
 ```

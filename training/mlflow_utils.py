@@ -189,6 +189,10 @@ def log_run_summary(
         "precision": cfg["training"].get("precision"),
         "status": status,
         "training_duration_s": training_duration_s,
+        # What the run trained on: the claimed data id and the roots actually read.
+        "data_version": cfg.get("data", {}).get("version"),
+        "data_roots": [cfg.get("data", {}).get("data_root"),
+                       *(cfg.get("data", {}).get("additional_roots") or [])],
         **final_metrics,
     }
     json_path.write_text(json.dumps(summary, indent=2, default=str))

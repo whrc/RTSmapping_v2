@@ -83,6 +83,17 @@ Re-selected 2026-12-17 on 172 census batches (34,400 polygons) with `--previous`
 `mining/D4.0/plan/2026-12-17/`, 11,817 hard-negative windows (10,422 delta, 1,395 held-out;
 all 9,067 earlier ones kept) and 9,992 positive windows, 12,413 TPs in the queue. Hard negatives are
 still unstaged. The :8080 manifest has not had `--append` for the new queue items yet.
+Decided 2026-12-22 — **a data id is a list of subsets** (`versions.yaml` SCHEME 4): mined data arrives
+in pieces made by different methods and frozen on different dates, so each staging is one frozen
+folder named `<source>_<kind>_<date>` (`2025q3_south_neg_*`, `_pos_poly_*`, later `_pos_tile_*`), and
+a data id only lists them. Same MAJOR = same val/test tiles; staged `Tile_ID`s carry the imagery
+year; no id goes into a path or metadata again. D1.0's folder is registered as subset `D1.0` with its
+hash. Built and tested: the checker rules, `scripts/subset_hash.py`, `mine_stage.py --subset --kind`
+(one kind, only new windows, never overwrites), `resolve_subset_roots` for training configs. Review
+label counts 2026-12-22: 800 labels in 4 batches (asis 427, drop 281, adjust 57, false 21, unsure 14).
+Next: stage the hard negatives and the label-reviewed positives as D4.0's two subsets (ground outside
+the reviewed view → 255, not yet in the spec), contact-sheet review, freeze; then switch the rest of
+the queue to per-tile review (select / rework / drop on non-overlapping windows — spec not written).
 
 **Compute after PDG — plan adopted 2026-11-19.** Runbook `computing/gpu_operations.md`; prices,
 quota and the cost model `computing/infrastructure.md` §3a/§5. Decisions (2026-11-18): no fixed

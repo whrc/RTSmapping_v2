@@ -170,6 +170,9 @@ Covers the bulk S2 export grid/domain geometry (doc §3); EE + GCS not exercised
 | `test_validate_rejects_unknown_key_and_lists_all_stray` | every stray top-level key is listed in the error | real |
 | `test_validate_schema_matches_base_recipe_keys` | canonical `base_v2_fast.yaml` validates cleanly; its keys ⊆ allow-list (schema stays in sync with the recipe) | real |
 | `test_no_new_configs_inherit_the_frozen_phase0c_schedule` | exactly 68 configs declare `base: phase0c_seed42.yaml` — a new one would inherit the FROZEN `start_epoch: 101` floor | real — guards the recurring stop-schedule regression |
+| `test_subset_roots_are_resolved_from_the_registry` | `data.subsets_dir` + `data.version` → every train-only subset's `main` root, plus `holdout` with `data.holdout: true`; both root lists equal | real — configs do not copy the subset list |
+| `test_a_config_without_subsets_dir_is_left_alone` | hand-listed roots are untouched; a one-subset id resolves to no extra roots | real |
+| `test_subset_roots_fail_loudly[...]` (3 cases) | hand-listed roots together with `subsets_dir`, an unknown data id, a legacy id without subsets → `ValueError` | real |
 | `test_vectorize_min_blob_px_prefers_new_key` | `vectorize_min_blob_px` is read when present | shallow |
 | `test_vectorize_min_blob_px_reads_legacy_key_with_warning` | deployment packages already on GCS carry the pre-2026-08-12 `min_blob_size_px`; still resolves, and warns | real — back-compat contract for shipped packages |
 | `test_vectorize_min_blob_px_new_key_wins_over_legacy` | new key takes precedence when both are present | real |
@@ -1378,6 +1381,7 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 | `test_a_seed_inside_an_accepted_window_joins_it` | the second seed joins; one window | real |
 | `test_new_windows_respect_the_iou_cap` | two nearby seeds' windows overlap by IoU ≤ 0.25 | real |
 | `test_uncovered_windows_and_taken_tile_ids_are_skipped` | `covered` and `taken_ids` rule windows out | real |
+| `test_a_staged_tile_id_carries_the_imagery_year_and_a_bare_id_is_2024` | `staged_tile_id` appends `_<year>`; `taken_windows` returns only the pool's windows of that year, a bare id counting as 2024 | real — the same ground in another year is a different tile |
 | `test_placement_is_deterministic` | same input, same windows | real |
 | `test_a_rerun_keeps_every_earlier_window` | `fixed` windows keep tile_id and origin; earlier seeds join them; new windows respect the IoU cap against them | real — append-only (§10) |
 | `test_region_of_points_falls_back_to_none` | inside → region name, outside → `none` | real |
@@ -1418,24 +1422,28 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 | `test_a_rerun_on_a_larger_census_keeps_every_earlier_window` | `previous=` keeps every tile_id and origin; newly decided polygons get windows and queue rows | real — append-only |
 | `test_an_earlier_negative_window_that_is_no_longer_pure_is_retired` | a fixed negative window whose seed became `disputed` is inactive, reason `impure` | real |
 | `test_a_polygon_touching_a_negative_window_edge_does_not_retire_it` | an edge contact (no pixel inside) leaves the window active | real — found on the live census: 29 grid-aligned polygons touch negative windows |
+| `test_a_window_is_taken_only_by_a_pool_tile_of_the_same_imagery_year` | a pool tile at the same centre blocks the window when it is `_2025`, not when it is a bare (2024) id | real |
 | `test_selection_is_deterministic` | 60 random polygons → identical tiles and queue | real |
-| `test_main_writes_the_plan_and_records_the_census` | end to end through files: tiles.gpkg (EPSG:3857), queue order, census record in report.json | real |
+| `test_main_writes_the_plan_and_records_the_census` | end to end through files: tiles.gpkg (EPSG:3857), queue order, census record in report.json; the report names the `source`, never a data id | real |
 | `test_main_stops_when_the_census_does_not_match_the_vm_record` | a batch file missing a coverage verdict stops the run, naming the batch | real |
 
 ### [test_mine_stage.py](test_mine_stage.py)
 
-`scripts/mine_stage.py` — plan + categorisation + edits → staged roots (`data/mining.md` §5, §8, §9, §12). Imagery faked; GPU-free, network-free, torch-free.
+`scripts/mine_stage.py` — plan + categorisation + edits → one staged subset (`data/mining.md` §5, §8, §9, §10, §12; `versions.yaml` SCHEME 4). Imagery faked; GPU-free, network-free, torch-free.
 
 | Test | Checks | Strictness |
 |---|---|---|
-| `test_stage_writes_both_roots_laid_out_like_d1` | delta and held-out roots; RGB 3×uint8, EXTRA 1×float32, EPSG:3857 at 4.777 m; Tile_ID = geohash of the centroid; label file iff positive; counts | real |
+| `test_stage_writes_one_kind_into_main_and_holdout_laid_out_like_d1` | `<subset>/main` and `<subset>/holdout`; RGB 3×uint8, EXTRA 1×float32, EPSG:3857 at 4.777 m; Tile_ID = geohash of the centroid + `_2025`; `Version` = the subset name; counts | real |
+| `test_negatives_are_staged_as_their_own_subset_without_label_files` | `--kind negative` writes only negatives, no label dir, no positive subset, no adjust list | real |
 | `test_positive_labels_follow_categories_and_edits` | an edited polygon is labelled as drawn; `category` and `UIDs` provenance | real |
 | `test_unedited_adjust_polygons_go_to_the_adjust_list_and_are_not_staged` | adjust without edit → adjust_list.gpkg, tile skipped as `few_ones` | real — §8 |
 | `test_a_window_with_missing_imagery_is_dropped` | one NoData pixel drops the tile | real |
 | `test_staging_reports_drift_against_the_lineage_stats` | per-channel mean shift in σ of the fixed stats | real — §11 |
 | `test_bad_edits_fail_loudly` | value ∉ {1, 255} or a non-rts id → `ValueError` | real |
-| `test_a_tile_id_already_in_the_pool_fails_loudly` | a collision with an existing root stops staging | real |
-| `test_version_json_records_the_freeze` | data id, root, snapshot hashes, counts | real |
+| `test_an_increment_holds_only_windows_no_earlier_subset_of_that_year_staged` | a window the pool holds as `_2025` is skipped and counted `already_staged`; the same window as a bare id or `_2023` is not | real — a later freeze holds only new tiles |
+| `test_an_existing_subset_folder_is_never_overwritten` | staging into an existing subset folder → `FileExistsError` | real |
+| `test_version_json_records_the_freeze` | subset name, folder, snapshot hashes, counts; no data id | real |
+| `test_staging_takes_only_a_name_the_registry_holds_open_for_this_census` | `check_registered`: unregistered, frozen (has `sha256`), another source, or a `heldout_from` that is not where the pool's splits come from → `ValueError` | real |
 
 The real imagery path (`inference.tiles` readers, Requester Pays, the S2 bucket rewrite) is not unit-tested; it was smoke-run on 3 live 2025 windows on 2026-11-20.
 
@@ -1457,8 +1465,22 @@ The real imagery path (`inference.tiles` readers, Requester Pays, the S2 bucket 
 | `test_retired_name_flagged_as_bare_word` | a retired name used bare, in a doc or a docstring, is flagged with its replacement id | real |
 | `test_legacy_names_inside_paths_and_filenames_are_left_alone` | `training/v1.0`, `docs/v1.0_qc.md`, `v1_1_seed42.yaml`, `RTS_MODEL_V21`, branch `v2.1-pretraining`, `v1.0.3` are not flagged | real |
 | `test_history_and_run_configs_are_not_scanned` | `docs/archive/`, `docs/superpowers/` and `configs/` comments are exempt | real |
+| `test_registry_with_subsets_is_clean` | D1.0 as a one-subset list plus a candidate D4.0 with an unhashed subset passes | real |
+| `test_data_root_comes_from_the_splits_subset` | `baseline.yaml` and `data/version.json` are checked against the splits subset's folder | real |
+| `test_subset_rules_reject[...]` (9 cases) | unregistered subset, duplicate, bad name, no splits subset, `heldout_from` wrong or missing, bad hash, an unhashed subset under a non-candidate id, two ids of one MAJOR with different splits subsets | real |
+| `test_virtualenvs_are_not_scanned` | files under a `.venv` are skipped | real — a gitignored venv made the real-repo test fail on 25 third-party hits |
 
 The legacy-name check is regex-based, so it is deliberately blind to a retired name that appears inside a longer token; that is the design (physical paths keep their legacy label and are looked up through each entry's `physical` field), not a gap.
+
+### [test_subset_hash.py](test_subset_hash.py)
+
+`scripts/subset_hash.py` — the freeze hash of a staged subset (`versions.yaml` SCHEME 4). Synthetic listings; no bucket, no network. The `gcloud` listing itself is not unit-tested; it was run on the D1.0 folder on 2026-12-22 (24,053 files).
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_hash_ignores_listing_order_and_unhashed_files` | order, `EXTRA/`, backup files, label variants and `qc/` do not change the hash | real |
+| `test_hash_changes_when_a_label_or_the_tile_list_changes` | a changed label checksum or an added tile changes it | real — a hash of `metadata.csv` alone would miss a rewritten label |
+| `test_main_and_holdout_folders_of_a_mined_subset_are_hashed` | files under `main/` and `holdout/` count; `version.json` and `EXTRA/` do not | real |
 
 ## Coverage gaps (known)
 
@@ -1500,6 +1522,8 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 ---
 
 ## Dev log
+
+- 2026-12-22 — Subsets (`versions.yaml` SCHEME 4): `+12` in `test_check_versions.py` (subset rules, `.venv` skip — `test_real_repo_is_clean` had been failing on a gitignored venv), new `test_subset_hash.py` (3), `+5` in `test_config.py` (`resolve_subset_roots`), `+1` each in `test_mining.py` and `test_mine_select.py` (year-aware window ids); `test_mine_stage.py` rewritten for one subset per staging (11: `main`/`holdout` folders, `<geohash>_<year>` ids, one kind, increments, no overwrite, the registry guard) — the pool-collision test is gone because a window already staged for that year is now skipped, not an error. Written before the code and seen failing. Green: 112 passed across the versions, hash, config and mining files (geopandas env without torch). Not run here: `test_mlflow_utils.py` (no `mlflow` locally) — `run_summary.json` gained `data_version` and `data_roots`, untested.
 
 - 2026-11-27 — Re-visit buttons in two rows (verdict `1 2 3`, label for RTS `Q W E`): `test_review_app.py` config tests now pin `verdict_row` / `label_row`, and the index test checks both boxes. The key behaviour lives in page JS that pytest does not run; it was checked by headless-Chrome screenshots of a fresh item, a label, a verdict change and its undo, and the verdict app. Green: 188 passed across the review, mining, merge and versions files.
 - 2026-11-27 — Positive re-visit app: new `test_build_revisit_outlines.py` (2); `+4` each in `test_review_store.py` (census status, create-only overrides) and `test_review_app.py` (name, live outline colours, write-back end to end); `+1` in `test_review_merge.py` (override wins, kappa keeps the original) and `test_mining.py` (parity accepts an override). Green: 188 passed across the review, mining, merge and versions files in a venv without torch.

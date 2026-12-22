@@ -15,7 +15,7 @@ half a screen pixel of the 560 px crop. A batch whose file exists in --out is sk
 after each `build_review_manifest.py --append` and upload with rsync.
 
 Usage:
-    python scripts/build_revisit_outlines.py --config configs/mining/D4.0.yaml \
+    python scripts/build_revisit_outlines.py --config configs/mining/2025q3_south.yaml \
         --out /outputs/mining/D4.0/outlines
     gcloud storage rsync --billing-project abruptthawmapping /outputs/mining/D4.0/outlines \
         gs://<bucket>/<categorise prefix>/outlines

@@ -41,7 +41,7 @@ def census_of(rows: list[tuple[int, str, float, object]]) -> gpd.GeoDataFrame:
 
 
 def run(census, **kw):
-    return ms.select(census, REGIONS, {"ValC"}, POOL, P, **kw)
+    return ms.select(census, REGIONS, {"ValC"}, POOL, P, year=2025, **kw)
 
 
 def test_windows_touching_a_held_out_region_go_to_the_held_out_root():
@@ -111,6 +111,16 @@ def test_a_polygon_touching_a_negative_window_edge_does_not_retire_it():
     assert late.set_index("tile_id").loc[early["tile_id"].iloc[0], "active"]
 
 
+def test_a_window_is_taken_only_by_a_pool_tile_of_the_same_imagery_year():
+    """The same ground in another year is a different tile (versions.yaml SCHEME 4)."""
+    census = census_of([(1, "rts", 0.5, px_box(1000, 1000, 30, 30))])
+    first = run(census)[0]["tile_id"].iloc[0]
+    other_year = POOL.assign(Tile_ID=[first] + list(POOL["Tile_ID"][1:]))            # bare = 2024
+    same_year = POOL.assign(Tile_ID=[f"{first}_2025"] + list(POOL["Tile_ID"][1:]))
+    assert ms.select(census, REGIONS, {"ValC"}, other_year, P, year=2025)[0]["tile_id"].iloc[0] == first
+    assert ms.select(census, REGIONS, {"ValC"}, same_year, P, year=2025)[0]["tile_id"].iloc[0] != first
+
+
 def test_selection_is_deterministic():
     rng = np.random.default_rng(0)
     rows = [(i, rng.choice(["rts", "false", "unsure"]), float(rng.uniform(0.3, 1)),
@@ -149,7 +159,7 @@ def workspace(tmp_path):
     qy = range((IY0 - 4096) // 4096, (IY0 + 5000) // 4096 + 1)
     pd.DataFrame([(x, y) for x in qx for y in qy], columns=["x", "y"]).to_csv(tmp_path / "quads.csv",
                                                                               index=False)
-    cfg = {"data_id": "D4.0", "year": 2025,
+    cfg = {"source": "2025q3_south", "year": 2025,
            "census": {"verdicts": str(tmp_path / "verdicts"), "manifest": str(tmp_path / "manifest.parquet"),
                       "candidates": str(tmp_path / "candidates.gpkg")},
            "pool": {"roots": [str(tmp_path / "root")], "regions_geojson": str(tmp_path / "regions.geojson"),
@@ -172,6 +182,7 @@ def test_main_writes_the_plan_and_records_the_census(workspace):
     assert report["census"]["items_done"] == 4
     assert report["census"]["verdicts"] == {"rts": 3, "false": 1}
     assert report["census"]["batches"] == ["b00000", "b00001"]
+    assert report["source"] == "2025q3_south" and "data_id" not in report
 
 
 def test_main_stops_when_the_census_does_not_match_the_vm_record(workspace):

@@ -67,7 +67,9 @@ from training import (  # noqa: E402
     scheduler as scheduler_mod,
     visualizations as viz,
 )
-from utils.config import load_config, resolve_path, validate_training_config  # noqa: E402
+from utils.config import (  # noqa: E402
+    load_config, resolve_path, resolve_subset_roots, validate_training_config,
+)
 from utils.logging import setup_logging  # noqa: E402
 from utils.seed import seed_everything  # noqa: E402
 
@@ -750,6 +752,7 @@ def main() -> int:
     args = _parse_args()
     cfg = load_config(args.config)
     _apply_overrides(cfg, args.override)
+    resolve_subset_roots(cfg)  # data.subsets_dir → the roots of data.version (versions.yaml)
     cfg["_config_path"] = str(args.config)
     validate_training_config(cfg, args.config)  # fail loud on mis-nested top-level keys
 

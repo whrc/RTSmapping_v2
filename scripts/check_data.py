@@ -35,7 +35,7 @@ from data.splits import (  # noqa: E402
     get_train_tile_ids, load_metadata_multiroot, load_splits_yaml, load_tile_allowlist,
 )
 from data.transforms import build_train_transforms  # noqa: E402
-from utils.config import load_config, resolve_path  # noqa: E402
+from utils.config import load_config, resolve_path, resolve_subset_roots  # noqa: E402
 from utils.logging import setup_logging  # noqa: E402
 from utils.seed import seed_everything  # noqa: E402
 
@@ -83,7 +83,7 @@ def main() -> int:
     args = parser.parse_args()
 
     setup_logging()
-    cfg = load_config(args.config)
+    cfg = resolve_subset_roots(load_config(args.config))
     seed_everything(cfg.get("seed", 42), deterministic=cfg.get("deterministic", True))
 
     # Resolve paths

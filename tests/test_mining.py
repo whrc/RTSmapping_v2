@@ -130,6 +130,13 @@ def test_uncovered_windows_and_taken_tile_ids_are_skipped():
     assert none.empty and out.iloc[0]["outcome"] == "no_window"
 
 
+def test_a_staged_tile_id_carries_the_imagery_year_and_a_bare_id_is_2024():
+    assert mn.staged_tile_id("vuj26qnuxzps", 2025) == "vuj26qnuxzps_2025"
+    pool = ["aaaa", "bbbb_2025", "cccc_2024", "dddd_2023"]   # a bare id is D1.0's 2024 imagery
+    assert mn.taken_windows(pool, 2025) == {"bbbb"}
+    assert mn.taken_windows(pool, 2024) == {"aaaa", "cccc"}
+
+
 def test_placement_is_deterministic():
     census = polys([(i, "false", px_box(1000 + 300 * i, 1000, 30, 30)) for i in range(6)])
     a, _ = mn.place_windows(seeds_from(census, list(range(6))), census, P)

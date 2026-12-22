@@ -101,6 +101,23 @@ def tile_id(ix: int, iy: int) -> str:
     return geohash(lat, lon)
 
 
+BARE_ID_YEAR = 2024  # a Tile_ID without a year suffix is D1.0's 2024 imagery
+
+
+def staged_tile_id(window_id: str, year: int) -> str:
+    """Tile_ID as staged: the window's geohash plus the imagery year (versions.yaml SCHEME 4)."""
+    return f"{window_id}_{year}"
+
+
+def taken_windows(pool_ids: Iterable[str], year: int) -> set[str]:
+    """Window geohashes that `year` cannot reuse: the pool's tiles of that imagery year.
+
+    The same ground in another year is a different tile, so other years' ids do not count.
+    """
+    split = (str(i).partition("_") for i in pool_ids)
+    return {window for window, _, y in split if int(y or BARE_ID_YEAR) == year}
+
+
 def quad_coverage(quad_index: pd.DataFrame) -> Callable[[int, int], bool]:
     """Return `covered(ix, iy)`: True when every quad the window touches is in the index."""
     cells = set(zip(quad_index["x"].astype(int), quad_index["y"].astype(int)))

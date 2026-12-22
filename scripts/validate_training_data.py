@@ -273,13 +273,13 @@ class TileValidationSuite:
                      "All centroids north of 50°N — plausible for RTS")
 
     def test_uid_rederivation(self):
-        """Tile_ID matches geohash(centroid_lat, centroid_lon)."""
+        """Tile_ID matches geohash(centroid_lat, centroid_lon); a mined id adds `_<year>`."""
         print("\n  5. UID re-derivation from centroid")
         mismatches = []
         for _, row in self._df.iterrows():
             expected = make_tile_uid(round(row["centroid_lat"], 6),
                                      round(row["centroid_lon"], 6))
-            if expected != row["Tile_ID"]:
+            if expected != str(row["Tile_ID"]).split("_")[0]:
                 mismatches.append({
                     "Tile_ID":  row["Tile_ID"],
                     "expected": expected,

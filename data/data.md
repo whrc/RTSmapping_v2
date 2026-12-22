@@ -52,8 +52,8 @@ Sentinel-2 is also exported as standalone **RGB(+NIR) imagery** for a separate p
 ### 2.1 Source Dataset
 - **ARTS** (Arctic RTS compilation dataset) provides initial polygon locations
 - Polygons were manually refined on 2024 PlanetScope imagery
-- From D4.0 on, each year's review census adds mined tiles in delta roots — rules in
-  `data/mining.md`
+- From D4.0 on, each year's review census adds mined tiles as train-only subsets
+  (`versions.yaml` SCHEME 4) — rules in `data/mining.md`
 
 | Category | Count | Notes |
 |----------|-------|-------|
@@ -124,6 +124,8 @@ The ignore values could be applied to several conditions, for example:
 ### 3.2 File Naming Convention
 
 Files' UIDs are 12 char geohashed references to their centroid location, where each uid is a alpahnumeric encoding of the tile's center lat and lon at a set precision level. Since there are no overlap in tiles this allows for unique checks and easy backtracing of tiles without supporting tables. This does require a reprojection so there is a level of area conservation that has to be considered, but this mainly operates as a differentiator and a topical organization tool.
+
+Mined tiles (`data/mining.md` §4) add the imagery year to the id, `<geohash>_<year>`: the same ground in another year is a different tile. An id without a year is 2024 imagery.
 ```
 {tile_id}.tif
 ```

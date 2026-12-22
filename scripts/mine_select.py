@@ -17,7 +17,7 @@ Pays; `billing_project` in the config names the payer).
 Spec: data/mining.md.
 
 Usage:
-    python scripts/mine_select.py --config configs/mining/D4.0.yaml \\
+    python scripts/mine_select.py --config configs/mining/2025q3_south.yaml \\
         --out /outputs/mining/D4.0/plan [--previous /outputs/mining/D4.0/plan_prev]
 """
 
@@ -69,8 +69,8 @@ def localize(uri: str, cache: Path, billing: str | None) -> Path:
 
 def select(census: gpd.GeoDataFrame, regions: gpd.GeoDataFrame, heldout: set[str],
            pool: pd.DataFrame, params: mn.MiningParams, covered=None,
-           known: gpd.GeoDataFrame | None = None, previous: gpd.GeoDataFrame | None = None
-           ) -> tuple[gpd.GeoDataFrame, pd.DataFrame, pd.DataFrame, dict]:
+           known: gpd.GeoDataFrame | None = None, previous: gpd.GeoDataFrame | None = None,
+           *, year: int) -> tuple[gpd.GeoDataFrame, pd.DataFrame, pd.DataFrame, dict]:
     """Decide the windows of one census snapshot (data/mining.md §3–§7, §9, §10).
 
     Args:
@@ -83,6 +83,7 @@ def select(census: gpd.GeoDataFrame, regions: gpd.GeoDataFrame, heldout: set[str
         covered: `covered(ix, iy)` from `data.mining.quad_coverage`.
         known: known-slump polygons for the cross check, or None.
         previous: tiles.gpkg of an earlier plan, kept fixed.
+        year: the census's imagery year; only pool tiles of that year take a window (§4).
 
     Returns:
         (tiles, queue, cross_check, report).
@@ -120,7 +121,7 @@ def select(census: gpd.GeoDataFrame, regions: gpd.GeoDataFrame, heldout: set[str
 
     fixed = None if previous is None else previous.sort_values("rank")[["tile_id", "ix", "iy", "kind"]]
     windows, outcomes = mn.place_windows(seeds, blockers, params, fixed=fixed, covered=covered,
-                                         taken_ids=set(pool["Tile_ID"]))
+                                         taken_ids=mn.taken_windows(pool["Tile_ID"], year))
 
     bounds = [mn.window_bounds(ix, iy) for ix, iy in zip(windows["ix"], windows["iy"])]
     tiles = gpd.GeoDataFrame(windows, geometry=[box(*b) for b in bounds], crs=3857)
@@ -242,8 +243,8 @@ def main(argv: list[str] | None = None) -> int:
     previous = gpd.read_file(args.previous / "tiles.gpkg") if args.previous else None
 
     tiles, queue, cross, report = select(census, regions, heldout, pool, params, covered=covered,
-                                         known=known, previous=previous)
-    report = {"data_id": cfg["data_id"], "year": cfg["year"], "census": census_record,
+                                         known=known, previous=previous, year=cfg["year"])
+    report = {"source": cfg["source"], "year": cfg["year"], "census": census_record,
               "previous": str(args.previous) if args.previous else None, **report}
 
     args.out.mkdir(parents=True, exist_ok=True)

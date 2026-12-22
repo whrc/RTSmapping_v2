@@ -115,6 +115,51 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return merged
 
 
+REGISTRY_PATH = Path(__file__).resolve().parent.parent / "versions.yaml"
+
+
+def resolve_subset_roots(cfg: dict[str, Any], registry: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Fill a config's mined roots from the version registry (versions.yaml SCHEME 4).
+
+    A config with `data.subsets_dir` does not list roots: the train-only subsets of its
+    `data.version` give `data.additional_roots` and `data.train_only_roots` — every
+    `<subsets_dir>/<subset>/main`, plus `/holdout` when `data.holdout` is true (the serving
+    model; a gated run leaves it false, data/mining.md §9). `data.data_root` stays explicit.
+    A config without `data.subsets_dir` is returned unchanged, so an experiment may still
+    list its roots by hand.
+
+    Args:
+        cfg: the merged config; modified in place.
+        registry: parsed versions.yaml; read from the repo root when None.
+
+    Returns:
+        `cfg`.
+
+    Raises:
+        ValueError: roots are also listed by hand, or `data.version` is not a data id that
+            is a list of subsets.
+    """
+    data = cfg.get("data", {})
+    if not data.get("subsets_dir"):
+        return cfg
+    if data.get("additional_roots") or data.get("train_only_roots"):
+        raise ValueError("data.subsets_dir and hand-listed data.additional_roots/train_only_roots "
+                         "are both set — use one")
+    if registry is None:
+        registry = yaml.safe_load(REGISTRY_PATH.read_text(encoding="utf-8"))
+    entry = next((e for e in registry["data"] if e["id"] == data.get("version")), None)
+    if entry is None:
+        raise ValueError(f"data.version {data.get('version')!r} is not a data id in versions.yaml")
+    if not entry.get("subsets"):
+        raise ValueError(f"{entry['id']} has no subsets in versions.yaml — list its roots by hand")
+    with_splits = {s["name"] for s in registry["subsets"] if s.get("splits")}
+    folders = ["main", "holdout"] if data.get("holdout") else ["main"]
+    roots = [f"{str(data['subsets_dir']).rstrip('/')}/{name}/{folder}"
+             for name in entry["subsets"] if name not in with_splits for folder in folders]
+    data["additional_roots"], data["train_only_roots"] = roots, list(roots)
+    return cfg
+
+
 def save_config(cfg: dict[str, Any], path: str | Path) -> None:
     """Write a config dict to YAML."""
     path = Path(path)

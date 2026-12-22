@@ -1,7 +1,9 @@
-# Mining the 2025 South review census into D4.0 (spec: data/mining.md).
+# Mining the 2025 South review census into training subsets (spec: data/mining.md).
 # Read by scripts/mine_select.py and scripts/mine_stage.py. gs:// inputs are copied into a local
 # cache with `gcloud storage`, billed to billing_project (the buckets are Requester Pays).
-data_id: D4.0
+# `source` is the first token of every subset staged from this census (versions.yaml SCHEME 4).
+# The bucket workspace keeps its first name, mining/D4.0/ — a path, not a version.
+source: 2025q3_south
 year: 2025
 billing_project: abruptthawmapping
 
@@ -17,7 +19,9 @@ categorise:
   manifest: gs://rts-arctic-usw1/inference/2025q3_south/mining/D4.0/categorise/manifest.parquet
   adjusted: gs://rts-arctic-usw1/inference/2025q3_south/mining/D4.0/adjusted.gpkg   # absent = none yet
 
-# Existing roots: their positive tiles set N(r) (§6) and their Tile_IDs are never reused (§4).
+# Existing roots: their positive tiles set N(r) (§6), and a window one of them holds for this
+# imagery year is never placed or staged again (§4, §10). Add main/ and holdout/ of every subset
+# staged from this census, as soon as it is staged.
 pool:
   roots:
     - gs://rts-arctic-us/training/v1.0
