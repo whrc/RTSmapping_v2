@@ -211,7 +211,7 @@ year whose `drift_check` trips is not mined until the cause is understood.
 | categorise | review app, `scripts/build_review_manifest.py --order-col rank --ascending --append` | verdict JSONLs |
 | adjust | ArcGIS (optional) | `adjusted.gpkg` |
 | stage | `scripts/mine_stage.py --subset <name> --kind negative\|positive` | `<subset>/main/` + `<subset>/holdout/`, `adjust_list.gpkg` |
-| review positives | not written yet | contact-sheet pages of every staged positive |
+| review positives | `scripts/render_contact_sheets.py` | `page_NN.png` + `index.csv`: every staged positive, numbered |
 | freeze | upload, then `scripts/subset_hash.py <name>` | the subset's `sha256` in `versions.yaml` |
 
 Plans live in the census's mining workspace in the bucket (`plan` in the config). The 2025 South
@@ -237,8 +237,9 @@ subset's name) and `version.json` (subset, git sha, config and snapshot hashes, 
 
 **Visual review of positives — a gate before training.** Every staged positive tile, in both roots, is
 rendered for a look by eye before the subset is uploaded and frozen: the RGB tile with its label
-drawn over it (1 and 255 told apart), a few hundred thumbnails to a page, so one page is checked at a
-glance. Negatives are not reviewed. No data id lists a subset until its positives have been
+drawn over it (label-1 regions outlined, 255 darkened, held-out tiles framed), about two hundred
+thumbnails to a page, so one page is checked at a glance. Each thumbnail is numbered and `index.csv`
+maps the number to the `Tile_ID`, so a tile is rejected by its number. Negatives are not reviewed. No data id lists a subset until its positives have been
 reviewed.
 
 A **rejected** tile is a whole tile judged unfit for training on the contact sheet (a wrong-looking
@@ -283,6 +284,8 @@ python scripts/mine_stage.py --config configs/mining/2025q3_south.yaml --plan /o
 
 # review positives — render every staged positive as contact sheets and look at them (§12);
 #   delete rejected tiles from the staged subset, keep review_rejected.csv + the pages in the plan dir.
+python scripts/render_contact_sheets.py --subset /outputs/mining/D4.0/staged/<subset> \
+    --out /outputs/mining/D4.0/plan_<date>/contact_sheets
 
 # freeze — upload the subset, record its hash, then list it under its data id in versions.yaml
 gcloud storage rsync -r --billing-project abruptthawmapping /outputs/mining/D4.0/staged/<subset> \

@@ -1473,6 +1473,15 @@ The real imagery path (`inference.tiles` readers, Requester Pays, the S2 bucket 
 
 The legacy-name check is regex-based, so it is deliberately blind to a retired name that appears inside a longer token; that is the design (physical paths keep their legacy label and are looked up through each entry's `physical` field), not a gap.
 
+### [test_render_contact_sheets.py](test_render_contact_sheets.py)
+
+`scripts/render_contact_sheets.py` — the look-by-eye pages of a staged subset's positives (`data/mining.md` §12). Synthetic 64 px tiles; GPU-free, network-free. Whether a page is legible is not testable: the first real pages (379 positives, 2 pages) were looked at on 2026-12-22.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_a_thumbnail_outlines_ones_and_darkens_ignore` | the edge of a label-1 region is the outline colour, its interior and the background keep the imagery, ignore is darkened | real |
+| `test_every_positive_of_both_roots_is_on_a_page_and_in_the_index` | positives of `main` and `holdout` are numbered in region order, negatives left out; page files, page size and `index.csv` (8 columns) | real |
+
 ### [test_subset_hash.py](test_subset_hash.py)
 
 `scripts/subset_hash.py` — the freeze hash of a staged subset (`versions.yaml` SCHEME 4). Synthetic listings; no bucket, no network. The `gcloud` listing itself is not unit-tested; it was run on the D1.0 folder on 2026-12-22 (24,053 files).
@@ -1524,6 +1533,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-22 — Contact sheets: new `test_render_contact_sheets.py` (2), written with the script, not before it. Green: 2 passed.
 - 2026-12-22 — Unseen ground (`data/mining.md` §5): `+1` in `test_mining.py` (`ignore_unseen`) and `+1` in `test_mine_stage.py` (end to end through staging). Written before the code and seen failing. Green: 46 passed in the two files.
 - 2026-12-22 — Subsets (`versions.yaml` SCHEME 4): `+12` in `test_check_versions.py` (subset rules, `.venv` skip — `test_real_repo_is_clean` had been failing on a gitignored venv), new `test_subset_hash.py` (3), `+5` in `test_config.py` (`resolve_subset_roots`), `+1` each in `test_mining.py` and `test_mine_select.py` (year-aware window ids); `test_mine_stage.py` rewritten for one subset per staging (11: `main`/`holdout` folders, `<geohash>_<year>` ids, one kind, increments, no overwrite, the registry guard) — the pool-collision test is gone because a window already staged for that year is now skipped, not an error. Written before the code and seen failing. Green: 112 passed across the versions, hash, config and mining files (geopandas env without torch). Not run here: `test_mlflow_utils.py` (no `mlflow` locally) — `run_summary.json` gained `data_version` and `data_roots`, untested.
 
