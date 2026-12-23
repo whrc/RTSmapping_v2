@@ -141,8 +141,10 @@ there, and its service account may reset `rts-review`); and a `git archive` made
 shell scripts into CRLF, which bash on the VM refuses — pack with `-c core.autocrlf=false`.
 
 Next for positives: review tiles; then register `2025q3_south_pos_tile_<date>`, stage it
-(`--kind pos_tile`), give `rework_list.gpkg` to ArcGIS, look at the contact sheets, freeze — that
-subset makes D4.1.
+(`--kind pos_tile`), look at the contact sheets, freeze — that subset makes D4.1 and holds *select*
+tiles only. **Rework is deferred** (the user, 2026-12-23: to be done afterwards). A *rework* verdict
+is only recorded for now; those tiles stay out of training, and nobody needs to act on the
+`rework_list.gpkg` that staging writes.
 
 The training side of the subset resolver was read and run against the real registry: `D4.0` gives the
 two `main/` roots, plus the two `holdout/` roots with `data.holdout: true`; `train.py` and
