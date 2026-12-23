@@ -12,7 +12,17 @@ census:
   manifest: gs://rts-arctic-usw1/inference/2025q3_south/review/manifest.parquet
   candidates: gs://rts-arctic-usw1/inference/2025q3_south/products/south_rts_candidates.gpkg
 
-# The categorisation campaign (data/mining.md §8) and the optional ArcGIS edits.
+# The per-tile review (data/mining.md §8): the campaign that decides the positives of every
+# pos_tile subset, and the tiles redrawn in ArcGIS.
+tile_review:
+  prefix: inference/2025q3_south/mining/D4.0/tile_review         # REVIEW_PREFIX of the :8080 app
+  crops: inference/2025q3_south/internal/tile_review_crops       # REVIEW_CROP_PREFIX: one image per tile
+  verdicts: gs://rts-arctic-usw1/inference/2025q3_south/mining/D4.0/tile_review/verdicts/
+  manifest: gs://rts-arctic-usw1/inference/2025q3_south/mining/D4.0/tile_review/manifest.parquet
+  reworked: gs://rts-arctic-usw1/inference/2025q3_south/mining/D4.0/reworked.gpkg   # absent = none yet
+
+# The per-label campaign (closed 2026-12-23; it decided 2025q3_south_pos_poly_20261222) and its
+# optional ArcGIS edits. Read only when a pos_poly subset is staged.
 categorise:
   prefix: inference/2025q3_south/mining/D4.0/categorise          # REVIEW_PREFIX of the :8080 app
   verdicts: gs://rts-arctic-usw1/inference/2025q3_south/mining/D4.0/categorise/verdicts/
@@ -25,6 +35,10 @@ categorise:
 pool:
   roots:
     - gs://rts-arctic-us/training/v1.0
+    - gs://rts-arctic-us/training/2025q3_south_neg_20261222/main
+    - gs://rts-arctic-us/training/2025q3_south_neg_20261222/holdout
+    - gs://rts-arctic-us/training/2025q3_south_pos_poly_20261222/main
+    - gs://rts-arctic-us/training/2025q3_south_pos_poly_20261222/holdout
   regions_geojson: gs://rts-arctic-us/training/v1.0/circumpolar_subregions.geojson
   splits_yaml: gs://rts-arctic-us/training/v1.0/splits.yaml
 

@@ -1,16 +1,18 @@
-"""Stage: a plan + categorisation + adjustments → one subset (main/ and holdout/ roots).
+"""Stage: a plan + review verdicts + redrawn labels → one subset (main/ and holdout/ roots).
 
 The only freeze of the mining pipeline (data/mining.md §10): each staging writes one subset,
 registered by name in `versions.yaml` before it is staged (SCHEME 4). One staging holds one
-kind (negative or positive) and only the windows no earlier subset of that imagery year
-holds. For every such window the label comes from the current census and categorisation
-verdicts (§5) and the pixels from the year's quads and S2 composites through
-`inference.tiles` — the pixels the model scored (CLAUDE.md Rule 3).
+kind — `neg`, `pos_poly` (positives reviewed per label) or `pos_tile` (positives reviewed per
+tile, §8) — and only the windows no earlier subset of that imagery year holds. For every such
+window the label comes from the current census and the review verdicts (§5) and the pixels
+from the year's quads and S2 composites through `inference.tiles` — the pixels the model
+scored (CLAUDE.md Rule 3).
 
 Outputs (into --out):
     <subset>/main/, <subset>/holdout/   PLANET-RGB/ EXTRA/ labels/ metadata.csv version.json
     <subset>/stage_report.json          counts, skips by reason, drift against the lineage stats (§11)
-    adjust_list.gpkg                    `adjust` polygons with no edit yet, and their windows (§8)
+    rework_list.gpkg                    pos_tile: `rework` tiles not redrawn yet, for ArcGIS (§8)
+    adjust_list.gpkg                    pos_poly: `adjust` polygons with no edit yet, and their windows
 
 After the positives review (§12) upload `<subset>/` under `subsets_root`, record its hash
 (`scripts/subset_hash.py`) and add its two roots to `pool.roots` of the mining config.
@@ -20,7 +22,7 @@ Spec: data/mining.md.
 Usage:
     python scripts/mine_stage.py --config configs/mining/2025q3_south.yaml \\
         --plan /outputs/mining/D4.0/plan --out /outputs/mining/D4.0/staged \\
-        --subset 2025q3_south_neg_<yyyymmdd> --kind negative [--limit 100]
+        --subset 2025q3_south_neg_<yyyymmdd> --kind neg [--limit 100]
 """
 
 from __future__ import annotations
@@ -62,6 +64,12 @@ Pixels = Callable[[list[tuple[float, float, float, float]]],
                   Iterable[tuple[np.ndarray, np.ndarray, np.ndarray]]]
 # The plan's `root` column (delta = outside every val/test region) → folder inside a subset.
 FOLDER = {"delta": "main", "holdout": "holdout"}
+# A subset's kind (the middle of its name, versions.yaml SCHEME 4) → the plan kind it stages.
+KINDS = {"neg": "negative", "pos_poly": "positive", "pos_tile": "positive"}
+# Per-tile review: why a window with this verdict is not staged.
+NOT_STAGED = {"rework": "awaiting_rework", "drop": "dropped"}
+Reviews = dict[str, tuple[str, tuple[int, ...]]]
+Drawn = dict[str, list[tuple[object, int]]]
 
 
 # --------------------------------------------------------------------------
@@ -103,6 +111,104 @@ def edits_from(adjusted: gpd.GeoDataFrame | None) -> dict[int, list[tuple[object
 
 
 # --------------------------------------------------------------------------
+# per-tile review and redrawn tiles (§8)
+# --------------------------------------------------------------------------
+def tile_reviews_from(verdicts: pd.DataFrame, manifest: pd.DataFrame,
+                      tiles: gpd.GeoDataFrame) -> Reviews:
+    """`tile_id → (select|rework|drop, approved rts_ids)` from the tile-review campaign.
+
+    A replicate disagreement leaves the tile unreviewed. The approved ids are the polygons
+    the tile showed as RTS when it was judged; only they can be label 1.
+
+    Raises:
+        ValueError: when a record's tile is not the plan's window of that number — the
+            verdicts belong to another plan lineage.
+    """
+    merged = merge_verdicts(verdicts, manifest)
+    merged = merged[merged["agreement"].ne(False)]
+    cov = (verdicts[~verdicts["injected"].astype(bool)].sort_values("reviewed_at")
+           .drop_duplicates("rts_id", keep="last").set_index("rts_id"))
+    by_rank = tiles.set_index("rank")["tile_id"]
+    out: Reviews = {}
+    for no, verdict in zip(merged["rts_id"], merged["qc_verdict"]):
+        rec = cov.loc[no]
+        if by_rank.get(no) != rec["tile_id"]:
+            raise ValueError(f"tile number {no} was reviewed as {rec['tile_id']} but the plan "
+                             f"holds {by_rank.get(no)} there — not this plan's review")
+        out[rec["tile_id"]] = (verdict, tuple(int(i) for i in rec["polygons"]))
+    return out
+
+
+def drawn_from(windows: gpd.GeoDataFrame, labels: gpd.GeoDataFrame,
+               tiles: gpd.GeoDataFrame) -> Drawn:
+    """`{tile_id: [(geometry, value)]}` for every window marked done in reworked.gpkg.
+
+    A redrawn tile's label is exactly what was drawn: 1 and 255 as drawn, 0 elsewhere.
+    Positive windows do not overlap (§4), so a shape belongs to the window it touches.
+
+    Args:
+        windows: the `windows` layer — `tile_id` and `done` (1 = finished).
+        labels: the `labels` layer — `value` in {1, 255} and geometry.
+        tiles: the plan's tiles.gpkg.
+
+    Raises:
+        ValueError: on a value other than 1 or 255, an invalid or empty geometry, or a done
+            window the plan does not hold.
+    """
+    labels = labels.to_crs(3857)
+    problems = {
+        "value must be 1 or 255": int((~labels["value"].isin([1, 255])).sum()),
+        "invalid or empty geometry": int((~labels.geometry.is_valid | labels.geometry.is_empty).sum()),
+    }
+    done = list(windows.loc[windows["done"].fillna(0).astype(int) == 1, "tile_id"])
+    by_id = tiles.set_index("tile_id").geometry
+    unknown = sorted(set(done) - set(by_id.index))
+    found = [f"{msg}: {n} shapes" for msg, n in problems.items() if n]
+    if unknown:
+        found.append(f"done windows not in the plan: {unknown[:10]}")
+    if found:
+        raise ValueError("reworked.gpkg: " + "; ".join(found))
+    out: Drawn = {}
+    for tid in done:
+        hit = labels.iloc[labels.sindex.query(by_id[tid], predicate="intersects")]
+        hit = hit.sort_values("value", kind="stable")  # 1 before 255: ignore wins
+        out[tid] = [(g, int(v)) for g, v in zip(hit.geometry, hit["value"])]
+    return out
+
+
+def rework_list(todo: list, census: gpd.GeoDataFrame,
+                reviews: Reviews) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
+    """The two layers handed to ArcGIS for `rework` tiles not redrawn yet.
+
+    Args:
+        todo: the plan rows of those tiles.
+        census: candidates with `status` (EPSG:3857).
+        reviews: the tile verdicts; a tile's approved ids are the polygons its reviewer
+            saw as RTS.
+
+    Returns:
+        (windows, labels). `windows`: tile_id, rank, RegionName, done (0 — set it to 1 when
+        the tile's label is finished). `labels`: value and geometry, a draft of what the
+        rules would give the tile — a polygon the reviewer saw as RTS is 1, every other
+        polygon that is not `false` is 255 — so the editor corrects it and adds what is
+        missing.
+    """
+    windows = gpd.GeoDataFrame(
+        [{"tile_id": t.tile_id, "rank": int(t.rank), "RegionName": t.RegionName, "done": 0,
+          "geometry": t.geometry} for t in todo], crs=3857)
+    rows = []
+    for t in todo:
+        approved = set(reviews[t.tile_id][1])
+        sub = census.iloc[census.sindex.query(t.geometry, predicate="intersects")]
+        for r in sub[sub["status"] != "false"].itertuples():
+            rows.append({"value": 1 if r.status == "rts" and r.rts_id in approved else 255,
+                         "rts_id": int(r.rts_id), "geometry": r.geometry})
+    labels = gpd.GeoDataFrame(rows, columns=["value", "rts_id", "geometry"], geometry="geometry",
+                              crs=3857).drop_duplicates("rts_id")
+    return windows, labels
+
+
+# --------------------------------------------------------------------------
 # staging
 # --------------------------------------------------------------------------
 def _write(path: Path, array: np.ndarray, bounds: tuple[float, ...], dtype: str,
@@ -121,7 +227,8 @@ def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Seri
           edits: dict[int, list[tuple[object, int]]], params: mn.MiningParams, pixels: Pixels,
           out: Path, subset: str, kind: str, year: int, pool_ids: set[str],
           regions: gpd.GeoDataFrame, heldout: set[str], stats: dict, snapshot: dict | None = None,
-          provenance: dict | None = None, limit: int | None = None) -> dict:
+          provenance: dict | None = None, limit: int | None = None,
+          reviews: Reviews | None = None, drawn: Drawn | None = None) -> dict:
     """Write one subset — its main and held-out roots — from a plan (data/mining.md §5, §9, §12).
 
     Args:
@@ -142,6 +249,11 @@ def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Seri
         snapshot: hashes of the census and categorisation verdicts used.
         provenance: extra version.json fields (git sha, config hash).
         limit: stage at most this many tiles, in rank order (a pilot).
+        reviews: per-tile review verdicts (`tile_reviews_from`). When given, a positive
+            window is staged only as its tile verdict allows (§8): `select` with the label
+            the rules give its approved polygons, `rework` once it is in `drawn`; the
+            per-label `categories` and `edits` are then not used.
+        drawn: redrawn labels of `rework` tiles (`drawn_from`).
 
     Returns:
         The stage report.
@@ -169,7 +281,7 @@ def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Seri
     views = gpd.GeoSeries([box(*crop_bounds(g.bounds)[1]) for g in
                            census.loc[census["category"].notna(), "geometry"]], crs=3857)
     todo, labels, info = [], {}, {}
-    adjust_rows = []
+    adjust_rows, rework = [], []
     for t in active.itertuples():
         if limit is not None and len(todo) >= limit:
             break
@@ -180,6 +292,27 @@ def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Seri
             continue
         win = t.geometry
         sub = census.iloc[census.sindex.query(win)]
+        if reviews is not None:
+            # The reviewer judged the whole tile, so no ground is unseen (§5).
+            verdict, approved = reviews.get(t.tile_id, (None, ()))
+            if verdict == "select":
+                sub = sub.assign(category=np.where(sub["rts_id"].isin(approved), "asis", ""))
+                lab = mn.rasterize_label(b, mn.label_shapes(b, sub, {}, params))
+                ones = sub[(sub["status"] == "rts") & (sub["category"] == "asis") & sub.within(win)]
+                tag = (",".join(map(str, sorted(ones["rts_id"]))), "select")
+            elif verdict == "rework" and t.tile_id in (drawn or {}):
+                lab, tag = mn.rasterize_label(b, drawn[t.tile_id]), ("", "reworked")
+            else:
+                if verdict == "rework":
+                    rework.append(t)
+                skipped[NOT_STAGED.get(verdict, "not_reviewed")] += 1
+                continue
+            if (lab == 1).sum() < params.min_positive_px:
+                skipped["few_ones"] += 1
+                continue
+            info[t.tile_id], labels[t.tile_id] = tag, lab
+            todo.append(t)
+            continue
         inside = sub[(sub["status"] == "rts") & sub.within(win)]
         for r in inside[(inside["category"] == "adjust") & ~inside["rts_id"].isin(edits)].itertuples():
             adjust_rows.append({"rts_id": int(r.rts_id), "tile_id": t.tile_id, "rank": int(t.rank),
@@ -248,6 +381,9 @@ def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Seri
         adj.to_file(out / "adjust_list.gpkg", layer="polygons", driver="GPKG")
         win = active[active["tile_id"].isin(adj["tile_id"])][["tile_id", "rank", "geometry"]]
         win.to_file(out / "adjust_list.gpkg", layer="windows", driver="GPKG")
+    if rework:
+        for layer, gdf in zip(("windows", "labels"), rework_list(rework, census, reviews)):
+            gdf.to_file(out / "rework_list.gpkg", layer=layer, driver="GPKG")
 
     drift = {}
     for c, (s, ss, n) in acc.items():
@@ -258,7 +394,7 @@ def stage(tiles: gpd.GeoDataFrame, census: gpd.GeoDataFrame, categories: pd.Seri
             drift[c] = {"mean": mean, "std": std, "mean_shift_sigma": (mean - mu) / sigma,
                         "std_ratio": std / sigma}
     return {"counts": counts, "skipped": dict(skipped), "adjust_list": len({r["rts_id"] for r in adjust_rows}),
-            "drift": drift}
+            "rework_list": len(rework), "drift": drift}
 
 
 # --------------------------------------------------------------------------
@@ -299,12 +435,12 @@ def batched_map(ex, fn, items: list, batch: int = 64):
 REGISTRY = Path(__file__).resolve().parent.parent / "versions.yaml"
 
 
-def check_registered(subset: str, cfg: dict, registry: dict) -> None:
+def check_registered(subset: str, kind: str, cfg: dict, registry: dict) -> None:
     """Refuse a subset name the registry does not hold open for this census (versions.yaml SCHEME 4).
 
     Raises:
-        ValueError: the name is unregistered, already frozen, of another source, or its
-            `heldout_from` is not the subset whose splits the config's pool reads.
+        ValueError: the name is unregistered, already frozen, of another source or kind, or
+            its `heldout_from` is not the subset whose splits the config's pool reads.
     """
     by_name = {s["name"]: s for s in registry.get("subsets", [])}
     entry = by_name.get(subset)
@@ -312,8 +448,9 @@ def check_registered(subset: str, cfg: dict, registry: dict) -> None:
         raise ValueError(f"{subset} is not registered in versions.yaml — add its name there first")
     if "sha256" in entry:
         raise ValueError(f"{subset} is frozen (it has a sha256) — a fix is a new subset")
-    if not subset.startswith(f"{cfg['source']}_"):
-        raise ValueError(f"{subset} does not belong to this config's source {cfg['source']!r}")
+    if not subset.startswith(f"{cfg['source']}_{kind}_"):
+        raise ValueError(f"{subset} is not a {kind!r} subset of this config's source "
+                         f"{cfg['source']!r} — its name must start with {cfg['source']}_{kind}_")
     base = subset_root(registry, by_name[entry["heldout_from"]])
     if not cfg["pool"]["splits_yaml"].startswith(base):
         raise ValueError(f"{subset} heldout_from {entry['heldout_from']} ({base}) is not where "
@@ -327,7 +464,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--plan", required=True, type=Path, help="a mine_select.py output directory")
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--subset", required=True, help="the subset's name, registered in versions.yaml")
-    p.add_argument("--kind", required=True, choices=["negative", "positive"])
+    p.add_argument("--kind", required=True, choices=list(KINDS),
+                   help="the subset's kind, as in its name: neg, pos_poly (reviewed per label) "
+                        "or pos_tile (reviewed per tile)")
     p.add_argument("--limit", type=int, help="at most this many tiles (a pilot)")
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--cache", type=Path, help="where gs:// inputs are copied (default <out>/../cache)")
@@ -335,7 +474,7 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging()
 
     cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
-    check_registered(args.subset, cfg, yaml.safe_load(REGISTRY.read_text(encoding="utf-8")))
+    check_registered(args.subset, args.kind, cfg, yaml.safe_load(REGISTRY.read_text(encoding="utf-8")))
     params = mn.MiningParams(**(cfg.get("params") or {}))
     cache = args.cache or args.out.parent / "cache"
     billing = cfg.get("billing_project")
@@ -357,7 +496,8 @@ def main(argv: list[str] | None = None) -> int:
     pool = load_pool(cfg, loc)
     tiles = gpd.read_file(args.plan / "tiles.gpkg")
 
-    cat_cfg = cfg.get("categorise") or {}
+    # The per-label campaign feeds pos_poly only; the per-tile campaign feeds pos_tile.
+    cat_cfg = (cfg.get("categorise") or {}) if args.kind == "pos_poly" else {}
     cat_manifest, cat_dir = optional(cat_cfg.get("manifest")), optional(cat_cfg.get("verdicts"))
     categories, cat_record = pd.Series(dtype=object), {}
     if cat_manifest is not None and cat_dir is not None:
@@ -370,6 +510,20 @@ def main(argv: list[str] | None = None) -> int:
     adjusted = gpd.read_file(adjusted_path).to_crs(3857) if adjusted_path else None
     if adjusted is not None:
         validate_edits(adjusted, census)
+    reviews, drawn, review_record = None, None, {}
+    if args.kind == "pos_tile":
+        tr = cfg["tile_review"]
+        manifest, verdicts = pd.read_parquet(loc(tr["manifest"])), read_verdicts(str(loc(tr["verdicts"])))
+        reviews, drawn = {}, {}
+        if len(verdicts):
+            review_record = mn.census_parity(manifest, verdicts)
+            reviews = tile_reviews_from(verdicts, manifest, tiles)
+        reworked = optional(tr.get("reworked"))
+        if reworked is not None:
+            drawn = drawn_from(gpd.read_file(reworked, layer="windows"),
+                               gpd.read_file(reworked, layer="labels"), tiles)
+        logger.info("tile review: %s, %d tiles redrawn", review_record.get("verdicts", "none yet"),
+                    len(drawn))
 
     stats = json.loads(loc(cfg["imagery"]["normalization_stats"]).read_text(encoding="utf-8"))
     rewrite = cfg["imagery"].get("path_rewrite") or {}
@@ -380,20 +534,21 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, subprocess.CalledProcessError):
         sha = "unknown"
     snapshot = {"census": census_record["snapshot"], "census_batches": len(census_record["batches"]),
-                "categorise": cat_record.get("snapshot", ""), "plan": str(args.plan)}
+                "categorise": cat_record.get("snapshot", ""),
+                "tile_review": review_record.get("snapshot", ""), "plan": str(args.plan)}
 
     with ProcessPoolExecutor(args.workers, initializer=_init_reader,
                              initargs=(quad_csv, s2_csv, rewrite)) as ex:
         report = stage(tiles, census, categories, edits_from(adjusted), params,
                        lambda bl: batched_map(ex, _read_pixels, bl), args.out, args.subset,
-                       args.kind, cfg["year"], set(pool["Tile_ID"]), regions, heldout, stats,
+                       KINDS[args.kind], cfg["year"], set(pool["Tile_ID"]), regions, heldout, stats,
                        snapshot=snapshot, provenance={"git_sha": sha, "config": str(args.config)},
-                       limit=args.limit)
+                       limit=args.limit, reviews=reviews, drawn=drawn)
     report["snapshot"] = snapshot
     (args.out / args.subset / "stage_report.json").write_text(json.dumps(report, indent=2),
                                                               encoding="utf-8")
-    logger.info("staged %s — skipped %s, adjust list %d, drift %s", report["counts"],
-                report["skipped"], report["adjust_list"],
+    logger.info("staged %s — skipped %s, adjust list %d, rework list %d, drift %s", report["counts"],
+                report["skipped"], report["adjust_list"], report["rework_list"],
                 {c: round(d["mean_shift_sigma"], 3) for c, d in report["drift"].items()})
     return 0
 

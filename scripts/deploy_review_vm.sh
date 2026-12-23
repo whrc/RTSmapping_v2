@@ -29,7 +29,16 @@
 # VM: both campaigns pause for ~2 minutes; unsent verdicts wait in each
 # reviewer's browser.
 #
+# The second campaign is one container, so deploying another prefix on it
+# replaces the one that ran there. From the 2026-12 switch it is the per-tile
+# review (data/mining.md §8): MINING_UNIT=tile, verdicts select/rework/drop, its
+# own crop archive of one image per tile, shown as "Tile review app". The
+# per-label queue (.../categorise) then no longer serves.
+#
 # Usage: scripts/deploy_review_vm.sh
+#        MINING_PREFIX=inference/2025q3_south/mining/D4.0/tile_review MINING_UNIT=tile \
+#          MINING_VERDICTS=select,rework,drop "MINING_NAME=Tile review app" \
+#          MINING_CROPS=inference/2025q3_south/internal/tile_review_crops scripts/deploy_review_vm.sh
 #        MINING_PREFIX=inference/2025q3_south/mining/D4.0/categorise scripts/deploy_review_vm.sh
 set -euo pipefail
 
@@ -46,6 +55,9 @@ IMAGE="rts-review:vm"
 MINING_PREFIX="${MINING_PREFIX:-}"            # empty = census only
 MINING_MANIFEST="${MINING_MANIFEST:-gs://$BUCKET/$MINING_PREFIX/manifest.parquet}"
 MINING_VERDICTS="${MINING_VERDICTS:-asis,adjust,drop,unsure,false}"
+MINING_UNIT="${MINING_UNIT:-polygon}"         # tile = the per-tile review
+MINING_CROPS="${MINING_CROPS:-$CROPS}"
+MINING_NAME="${MINING_NAME:-Positive re-visit app}"
 TARBALL="inference/2025q3_south/internal/deploy/rts-review.tar.gz"
 SA="rts-review-app@$PROJECT.iam.gserviceaccount.com"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -132,10 +144,11 @@ docker run -d --restart always --name rts-mining -p 8080:8080 \
   -e REVIEW_BUCKET=$BUCKET \
   -e REVIEW_BILLING_PROJECT=$PROJECT \
   -e REVIEW_PREFIX=$MINING_PREFIX \
-  -e REVIEW_CROP_PREFIX=$CROPS \
+  -e REVIEW_CROP_PREFIX=$MINING_CROPS \
   -e REVIEW_MANIFEST=$MINING_MANIFEST \
   -e REVIEW_VERDICTS=$MINING_VERDICTS \
-  -e "REVIEW_NAME=Positive re-visit app" \
+  -e REVIEW_UNIT=$MINING_UNIT \
+  -e "REVIEW_NAME=$MINING_NAME" \
   -e CENSUS_PREFIX=$PREFIX \
   -e CENSUS_MANIFEST=$MANIFEST \
   $IMAGE

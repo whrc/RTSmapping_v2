@@ -1,13 +1,13 @@
 """Select: census verdicts → windows, categorisation queue, cross check, report.
 
 Reads one year's review census and decides, by the rules of `data/mining.md`, which
-windows become training tiles: hard negatives automatically, true positives into the
-categorisation queue. Re-run whenever census batches land, passing the previous plan
+windows become training tiles: hard negatives automatically, positive windows into the
+per-tile review queue. Re-run whenever census batches land, passing the previous plan
 with --previous so its windows stay fixed (§10).
 
 Outputs (into --out):
     tiles.gpkg        every window (EPSG:3857): kind, root, seeds, rank, region, active
-    queue.parquet     the categorisation queue — input of build_review_manifest.py
+    queue.parquet     the per-tile review queue — input of build_review_manifest.py
     cross_check.csv   census verdicts on known slumps (§7)
     report.json       the census snapshot (§12), seeds and windows by outcome, per region
 
@@ -19,6 +19,10 @@ Spec: data/mining.md.
 Usage:
     python scripts/mine_select.py --config configs/mining/2025q3_south.yaml \\
         --out /outputs/mining/D4.0/plan [--previous /outputs/mining/D4.0/plan_prev]
+
+--restart-positives starts a new plan lineage from --previous: it keeps the negative windows
+and the positive windows a pool root already holds, and places every other positive seed anew
+(the 2026-12 switch from per-label to per-tile review, §10).
 """
 
 from __future__ import annotations
@@ -150,20 +154,36 @@ def select(census: gpd.GeoDataFrame, regions: gpd.GeoDataFrame, heldout: set[str
     tiles["region_value"] = [float(v.get(s[0], np.nan)) if s else np.nan for s in tiles["seed_rts_ids"]]
     tiles["seed_rts_ids"] = [",".join(map(str, s)) for s in tiles["seed_rts_ids"]]
 
-    # The categorisation queue: every rts polygon wholly inside an active positive window,
-    # at the rank of the first such window (§6).
-    open_pos = tiles[(tiles["kind"] == "positive") & tiles["active"]].sort_values("rank")
-    open_pos = open_pos.assign(queue_rank=np.arange(len(open_pos)))
-    rts = census[census["status"] == "rts"][["rts_id", "geometry"]]
-    inside = gpd.sjoin(rts, open_pos[["tile_id", "queue_rank", "geometry"]], predicate="within")
-    inside = inside.sort_values(["queue_rank", "rts_id"]).drop_duplicates("rts_id")
-    queue = (inside[["rts_id", "tile_id", "queue_rank"]].rename(columns={"queue_rank": "rank"})
-             .merge(census[["rts_id"] + CONTEXT_COLS], on="rts_id")
-             .sort_values(["rank", "rts_id"], ignore_index=True))
+    # The per-tile review queue (§6, §8): every active positive window that holds an rts
+    # polygon and that no root holds yet, in rank order. The review machinery keys its items
+    # by an integer `rts_id`; for a tile that is its plan rank, fixed within a plan lineage (§10).
+    open_pos = tiles[(tiles["kind"] == "positive") & tiles["active"] & (tiles["seed_rts_ids"] != "")
+                     & ~tiles["tile_id"].isin(mn.taken_windows(pool["Tile_ID"], year))]
+    open_pos = open_pos.sort_values("rank")
+    queue = pd.DataFrame({
+        "rts_id": open_pos["rank"].to_numpy(), "tile_id": open_pos["tile_id"].to_numpy(),
+        "rank": open_pos["rank"].to_numpy(), "max_prob": open_pos["seed_max_prob"].to_numpy(),
+        "conf_class": "tile", "area_m2": mn.TILE_M ** 2,
+        "centroid_lat": open_pos["centroid_lat"].to_numpy(),
+        "centroid_lon": open_pos["centroid_lon"].to_numpy()})[["rts_id", "tile_id", "rank"] + CONTEXT_COLS]
 
     report = _report(census, tiles, outcomes, seeds, int(false_on_known.sum()), queue, n_existing,
                      fr, params)
     return tiles, queue, cross, report
+
+
+def restart_positives(previous: gpd.GeoDataFrame, pool: pd.DataFrame, year: int) -> gpd.GeoDataFrame:
+    """The windows of an earlier plan that a new plan lineage keeps (§10).
+
+    Negative windows, and positive windows a pool root already holds for this imagery year.
+    Every other positive window was never judged as a tile, so its seeds are placed anew.
+    """
+    staged = previous["tile_id"].isin(mn.taken_windows(pool["Tile_ID"], year))
+    keep = (previous["kind"] == "negative") | staged
+    logger.info("restart: %d of %d previous positive windows are staged and stay; %d are placed anew",
+                int((staged & (previous["kind"] == "positive")).sum()),
+                int((previous["kind"] == "positive").sum()), int((~keep).sum()))
+    return previous[keep]
 
 
 def _report(census, tiles, outcomes, seeds, n_known, queue, n_existing, fr, params) -> dict:
@@ -220,6 +240,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--config", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--previous", type=Path, help="an earlier plan directory; its windows stay fixed")
+    p.add_argument("--restart-positives", action="store_true",
+                   help="keep from --previous only negative windows and staged positive windows")
     p.add_argument("--cache", type=Path, help="where gs:// inputs are copied (default <out>/../cache)")
     args = p.parse_args(argv)
     setup_logging()
@@ -241,11 +263,14 @@ def main(argv: list[str] | None = None) -> int:
     if known is None:
         logger.warning("no known_slumps given — the cross check (§7) is skipped")
     previous = gpd.read_file(args.previous / "tiles.gpkg") if args.previous else None
+    if previous is not None and args.restart_positives:
+        previous = restart_positives(previous, pool, cfg["year"])
 
     tiles, queue, cross, report = select(census, regions, heldout, pool, params, covered=covered,
                                          known=known, previous=previous, year=cfg["year"])
     report = {"source": cfg["source"], "year": cfg["year"], "census": census_record,
-              "previous": str(args.previous) if args.previous else None, **report}
+              "previous": str(args.previous) if args.previous else None,
+              "restart_positives": bool(args.restart_positives), **report}
 
     args.out.mkdir(parents=True, exist_ok=True)
     tiles.to_file(args.out / "tiles.gpkg", driver="GPKG")

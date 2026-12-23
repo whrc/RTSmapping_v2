@@ -203,11 +203,142 @@ CFG = {"source": "2025q3_south", "pool": {"splits_yaml": "gs://b/training/v1.0/s
 
 
 def test_staging_takes_only_a_name_the_registry_holds_open_for_this_census():
-    st.check_registered(POS, CFG, REGISTRY)
-    for subset, cfg, needle in [
-            ("2025q3_south_pos_tile_20270105", CFG, "not registered"),
-            (NEG, CFG, "frozen"),
-            ("2024q3_south_neg_20270301", CFG, "source"),
-            (POS, {**CFG, "pool": {"splits_yaml": "gs://b/training/other/splits.yaml"}}, "heldout_from")]:
+    st.check_registered(POS, "pos_poly", CFG, REGISTRY)
+    for subset, kind, cfg, needle in [
+            ("2025q3_south_pos_tile_20270105", "pos_tile", CFG, "not registered"),
+            (NEG, "neg", CFG, "frozen"),
+            ("2024q3_south_neg_20270301", "neg", CFG, "source"),
+            (POS, "pos_tile", CFG, "not a 'pos_tile' subset"),      # the name says how it was reviewed
+            (POS, "pos_poly", {**CFG, "pool": {"splits_yaml": "gs://b/training/other/splits.yaml"}},
+             "heldout_from")]:
         with pytest.raises(ValueError, match=needle):
-            st.check_registered(subset, cfg, REGISTRY)
+            st.check_registered(subset, kind, cfg, REGISTRY)
+
+
+# --------------------------------------------------------------------------
+# per-tile review (data/mining.md §8)
+# --------------------------------------------------------------------------
+TILE = "2025q3_south_pos_tile_20270105"
+
+
+@pytest.fixture
+def tile_plan():
+    census = census_of([
+        (1, "rts", 0.5, px_box(1000, 1000, 60, 60)),     # select, approved
+        (7, "rts", 0.5, px_box(1100, 1000, 60, 60)),     # same tile, confirmed after the review
+        (2, "rts", 0.6, px_box(3000, 1000, 60, 60)),     # rework
+        (3, "rts", 0.7, px_box(5000, 1000, 60, 60)),     # drop
+        (4, "rts", 0.8, px_box(9000, 1000, 60, 60)),     # not reviewed yet
+    ])
+    tiles, *_ = run(census)
+    return tiles, census
+
+
+def tile_of(tiles, seed: int) -> str:
+    return next(t.tile_id for t in tiles.itertuples() if str(seed) in t.seed_rts_ids.split(","))
+
+
+def stage_tiles(tile_plan, tmp_path, reviews, drawn=None):
+    tiles, census = tile_plan
+    return st.stage(tiles, census, pd.Series(dtype=object), {}, P, fake_pixels(()), tmp_path, TILE,
+                    "positive", 2025, pool_ids=set(), regions=REGIONS, heldout={"ValC"}, stats=STATS,
+                    reviews=reviews, drawn=drawn)
+
+
+def label_of(tmp_path, tiles, seed: int) -> np.ndarray:
+    with rasterio.open(tmp_path / TILE / "main" / "labels" / f"{tile_of(tiles, seed)}_2025.tif") as src:
+        return src.read(1)
+
+
+def test_only_a_selected_or_redrawn_tile_is_staged(tile_plan, tmp_path):
+    tiles, _ = tile_plan
+    reviews = {tile_of(tiles, 1): ("select", (1,)), tile_of(tiles, 2): ("rework", ()),
+               tile_of(tiles, 3): ("drop", ())}
+    report = stage_tiles(tile_plan, tmp_path, reviews)
+    md = load_metadata(tmp_path / TILE / "main" / "metadata.csv")
+    assert list(md["Tile_ID"]) == [f"{tile_of(tiles, 1)}_2025"]
+    assert md["category"].item() == "select" and str(md["UIDs"].item()) == "1"
+    assert report["skipped"] == {"awaiting_rework": 1, "dropped": 1, "not_reviewed": 1}
+    assert report["rework_list"] == 1 and not (tmp_path / "adjust_list.gpkg").exists()
+
+
+def test_a_selected_tile_labels_only_the_polygons_the_reviewer_saw_as_rts(tile_plan, tmp_path):
+    """Polygon 7 became census rts after the review: nobody approved its outline, so it is ignore."""
+    tiles, census = tile_plan
+    stage_tiles(tile_plan, tmp_path, {tile_of(tiles, 1): ("select", (1,))})
+    lab = label_of(tmp_path, tiles, 1)
+    with rasterio.open(tmp_path / TILE / "main" / "labels" / f"{tile_of(tiles, 1)}_2025.tif") as src:
+        seven = rasterio.features.geometry_mask([census.geometry.iloc[1]], lab.shape, src.transform,
+                                                invert=True)
+    assert (lab[seven] == 255).all() and (lab == 1).sum() > 1000
+    # The whole tile was judged: its background stays 0 to the corners (no unseen-ground rule).
+    assert lab[0, 0] == 0 and lab[-1, -1] == 0 and (lab == 0).mean() > 0.9
+
+
+def test_a_rework_tile_waits_in_the_rework_list_with_a_draft_label(tile_plan, tmp_path):
+    """The draft gives 1 only to a polygon the reviewer saw as RTS; the census alone gives 255."""
+    tiles, _ = tile_plan
+    stage_tiles(tile_plan, tmp_path, {tile_of(tiles, 2): ("rework", (2,)),
+                                      tile_of(tiles, 1): ("rework", (1,))})
+    windows = gpd.read_file(tmp_path / "rework_list.gpkg", layer="windows")
+    labels = gpd.read_file(tmp_path / "rework_list.gpkg", layer="labels")
+    assert set(windows["tile_id"]) == {tile_of(tiles, 1), tile_of(tiles, 2)}
+    assert list(windows["done"]) == [0, 0]
+    assert dict(zip(labels["rts_id"], labels["value"])) == {1: 1, 2: 1, 7: 255}
+    assert not (tmp_path / TILE / "main" / "labels").exists()
+
+
+def test_a_redrawn_tile_is_staged_exactly_as_drawn(tile_plan, tmp_path):
+    tiles, _ = tile_plan
+    tid = tile_of(tiles, 2)
+    windows = gpd.GeoDataFrame({"tile_id": [tid, tile_of(tiles, 3)], "done": [1, 0]},
+                               geometry=list(tiles.set_index("tile_id").loc[[tid, tile_of(tiles, 3)]].geometry),
+                               crs=3857)
+    # A missed slump drawn by hand, and an ignore patch that covers part of it.
+    labels = gpd.GeoDataFrame({"value": [255, 1]}, geometry=[px_box(3020, 1010, 20, 40),
+                                                             px_box(3000, 1010, 40, 40)], crs=3857)
+    drawn = st.drawn_from(windows, labels, tiles)
+    assert set(drawn) == {tid}                             # a window not marked done is not read
+    stage_tiles(tile_plan, tmp_path, {tid: ("rework", ()), tile_of(tiles, 3): ("rework", ())}, drawn)
+    lab = label_of(tmp_path, tiles, 2)
+    assert (lab == 1).sum() == 20 * 40 and (lab == 255).sum() == 20 * 40
+    md = load_metadata(tmp_path / TILE / "main" / "metadata.csv")
+    assert md["category"].item() == "reworked"
+    assert list(gpd.read_file(tmp_path / "rework_list.gpkg", layer="windows")["tile_id"]) == \
+        [tile_of(tiles, 3)]
+
+
+def test_bad_redrawn_labels_fail_loudly(tile_plan):
+    tiles, _ = tile_plan
+    win = gpd.GeoDataFrame({"tile_id": [tile_of(tiles, 2)], "done": [1]},
+                           geometry=[tiles.geometry.iloc[0]], crs=3857)
+    shape = [px_box(3000, 1010, 40, 40)]
+    with pytest.raises(ValueError, match="value"):
+        st.drawn_from(win, gpd.GeoDataFrame({"value": [0]}, geometry=shape, crs=3857), tiles)
+    with pytest.raises(ValueError, match="not in the plan"):
+        st.drawn_from(win.assign(tile_id="nowhere"),
+                      gpd.GeoDataFrame({"value": [1]}, geometry=shape, crs=3857), tiles)
+
+
+def test_tile_reviews_come_from_the_campaign_records(tile_plan):
+    tiles, _ = tile_plan
+    by_no = tiles.set_index("rank")["tile_id"]
+    one, two = (int(tiles.loc[tiles["tile_id"] == tile_of(tiles, s), "rank"].item()) for s in (1, 2))
+    manifest = pd.DataFrame({"rts_id": [one, two, two], "batch_id": ["b00000", "b00000", "b00003"],
+                             "injected": [False, False, True]})
+
+    def rec(no, verdict, polygons, injected=False, tile_id=None):
+        return {"rts_id": no, "verdict": verdict, "reviewer": "ann", "batch_id": "b00000",
+                "injected": injected, "reviewed_at": 1.0, "tile_id": tile_id or by_no[no],
+                "polygons": polygons}
+
+    verdicts = pd.DataFrame([rec(one, "select", [1]), rec(two, "rework", [])])
+    assert st.tile_reviews_from(verdicts, manifest, tiles) == {by_no[one]: ("select", (1,)),
+                                                              by_no[two]: ("rework", ())}
+    # A replicate that disagrees leaves the tile unreviewed.
+    disputed = pd.concat([verdicts, pd.DataFrame([rec(two, "drop", [], injected=True)])])
+    assert set(st.tile_reviews_from(disputed, manifest, tiles)) == {by_no[one]}
+    # Verdicts of another plan lineage are refused, not applied to whatever holds that number.
+    other = pd.DataFrame([rec(one, "select", [1], tile_id="zzzzzzzzzzzz")])
+    with pytest.raises(ValueError, match="not this plan"):
+        st.tile_reviews_from(other, manifest, tiles)

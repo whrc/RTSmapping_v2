@@ -110,13 +110,23 @@ def test_a_seed_inside_an_accepted_window_joins_it():
     assert list(wins.iloc[0]["seed_rts_ids"]) == [1, 2]
 
 
-def test_new_windows_respect_the_iou_cap():
+def test_positive_windows_never_overlap():
+    """A tile is reviewed once (§8): the second seed's window moves off the first."""
     census = polys([(1, "rts", px_box(1000, 1000, 30, 30)),
                     (2, "rts", px_box(1000 + 470, 1000, 30, 30))])
     wins, _ = mn.place_windows(seeds_from(census, [1, 2]), census, P)
     assert len(wins) == 2
     a, b = (window_box(w) for w in wins.itertuples())
-    assert a.intersection(b).area / a.union(b).area <= P.max_window_iou + 1e-9
+    assert a.intersection(b).area == 0
+
+
+def test_a_negative_window_may_overlap_a_positive_one_up_to_the_iou_cap():
+    census = polys([(1, "rts", px_box(1000, 1000, 30, 30)),
+                    (2, "false", px_box(1000 + 470, 1000, 30, 30))])
+    wins, _ = mn.place_windows(seeds_from(census, [1, 2]), census, P)
+    assert len(wins) == 2
+    a, b = (window_box(w) for w in wins.itertuples())
+    assert 0 < a.intersection(b).area / a.union(b).area <= P.max_window_iou + 1e-9
 
 
 def test_uncovered_windows_and_taken_tile_ids_are_skipped():

@@ -5,6 +5,7 @@ Spec: data/mining.md §3–§7, §9, §10, §12. Synthetic census on the z15 gri
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import geopandas as gpd
@@ -54,14 +55,49 @@ def test_windows_touching_a_held_out_region_go_to_the_held_out_root():
     assert set(tiles.loc[tiles["root"] == "delta", "seed_rts_ids"]) == {"1"}
 
 
-def test_the_queue_puts_the_unrepresented_region_first_and_holds_every_contained_rts():
+def test_the_queue_holds_each_positive_tile_once_and_the_unrepresented_region_first():
     census = census_of([(1, "rts", 0.4, px_box(1000, 1000, 30, 30)),    # TrainA: 5 existing
                         (2, "rts", 0.9, px_box(5000, 1000, 30, 30)),    # TrainB: none
-                        (3, "rts", 0.8, px_box(5060, 1000, 30, 30))])   # joins 2's window
-    _, queue, *_ = run(census)
-    assert list(queue["rts_id"]) == [2, 3, 1]
-    assert queue.loc[queue["rts_id"] == 2, "rank"].item() == queue.loc[queue["rts_id"] == 3, "rank"].item()
+                        (3, "rts", 0.8, px_box(5060, 1000, 30, 30)),    # joins 2's window
+                        (4, "false", 0.9, px_box(1500, 3000, 30, 30))])  # a negative is not reviewed
+    tiles, queue, *_ = run(census)
+    by_no = tiles.set_index("rank")
+    # An item's id is the tile's number — its plan rank (data/mining.md §8).
+    assert list(by_no.loc[queue["rts_id"], "seed_rts_ids"]) == ["3,2", "1"]
+    assert list(queue["tile_id"]) == list(by_no.loc[queue["rts_id"], "tile_id"])
     assert set(CONTEXT_COLS) <= set(queue.columns)
+
+
+def test_a_tile_a_root_already_holds_is_not_queued_again():
+    census = census_of([(1, "rts", 0.5, px_box(1000, 1000, 30, 30)),
+                        (2, "rts", 0.5, px_box(5000, 1000, 30, 30))])
+    early, queue, *_ = run(census)
+    staged = early["tile_id"].iloc[0]
+    pool = POOL.assign(Tile_ID=[f"{staged}_2025"] + list(POOL["Tile_ID"][1:]))
+    _, later, *_ = ms.select(census, REGIONS, {"ValC"}, pool, P, previous=early, year=2025)
+    assert len(queue) == 2 and list(later["tile_id"]) == [early["tile_id"].iloc[1]]
+
+
+def test_a_restart_keeps_staged_and_negative_windows_and_places_the_other_positives_anew():
+    """The switch to per-tile review: unjudged positive windows are placed again, without overlap."""
+    rows = [(1, "rts", 0.5, px_box(1000, 1000, 30, 30)), (2, "rts", 0.6, px_box(1470, 1000, 30, 30)),
+            (3, "false", 0.9, px_box(1500, 3000, 30, 30))]
+    overlapping = dataclasses.replace(P, max_positive_iou=0.25)
+    old, *_ = ms.select(census_of(rows), REGIONS, {"ValC"}, POOL, overlapping, year=2025)
+    a, b = old[old["kind"] == "positive"].sort_values("seed_rts_ids").geometry
+    assert a.intersection(b).area > 0                      # the old plan let positives overlap
+    first = old.loc[old["seed_rts_ids"] == "1", "tile_id"].item()
+    pool = POOL.assign(Tile_ID=[f"{first}_2025"] + list(POOL["Tile_ID"][1:]))
+
+    kept = ms.restart_positives(old, pool, 2025)
+    assert set(kept["seed_rts_ids"]) == {"1", "3"}
+    new, queue, *_ = ms.select(census_of(rows), REGIONS, {"ValC"}, pool, P, previous=kept, year=2025)
+    for seed in ("1", "3"):                                # kept where they were
+        assert new.loc[new["seed_rts_ids"] == seed, "tile_id"].item() == \
+            old.loc[old["seed_rts_ids"] == seed, "tile_id"].item()
+    a, b = new[new["kind"] == "positive"].sort_values("seed_rts_ids").geometry
+    assert a.intersection(b).area == 0
+    assert list(new.set_index("rank").loc[queue["rts_id"], "seed_rts_ids"]) == ["2"]
 
 
 def test_known_slumps_block_negatives_and_are_reported():
@@ -88,7 +124,8 @@ def test_a_rerun_on_a_larger_census_keeps_every_earlier_window():
     kept = late.set_index("tile_id").loc[early["tile_id"]]
     assert (kept[["ix", "iy"]].to_numpy() == early[["ix", "iy"]].to_numpy()).all()
     assert len(late) > len(early)
-    assert 3 in set(queue["rts_id"])
+    assert list(kept["rank"]) == list(early["rank"])       # a tile's number never changes
+    assert set(late.set_index("rank").loc[queue["rts_id"], "kind"]) == {"positive"}
 
 
 def test_an_earlier_negative_window_that_is_no_longer_pure_is_retired():
@@ -177,7 +214,8 @@ def test_main_writes_the_plan_and_records_the_census(workspace):
     assert tiles.crs.to_epsg() == 3857 and len(tiles) == 4
     assert set(tiles["root"]) == {"delta", "holdout"}
     queue = pd.read_parquet(out / "queue.parquet")
-    assert list(queue["rts_id"]) == [3, 4, 1]  # TrainB and ValC hold no positives yet
+    # TrainB and ValC hold no positives yet, so their tiles come first.
+    assert list(tiles.set_index("rank").loc[queue["rts_id"], "seed_rts_ids"]) == ["3", "4", "1"]
     report = json.loads((out / "report.json").read_text())
     assert report["census"]["items_done"] == 4
     assert report["census"]["verdicts"] == {"rts": 3, "false": 1}

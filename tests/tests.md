@@ -1232,6 +1232,11 @@ and the `no_imagery.csv` sweep remain unasserted.
 | `test_revisit_submit_writes_census_overrides_once` | a re-visit submit with `false`/`unsure` writes one create-only `override_revisit_<batch>.jsonl` with the census batch and `previous_verdict`; a retry keeps the first file | real — the write-back to the verdict app (`data/mining.md` §8) |
 | `test_a_campaign_without_a_census_writes_no_override` | no `CENSUS_PREFIX` → `false` is an ordinary verdict and nothing is written to the census | real |
 | `test_an_override_for_an_id_the_census_lacks_is_refused` | an unknown id or a non-override verdict is a `ValueError` | real |
+| `test_a_tile_item_points_at_its_one_image` | `unit="tile"`: an item carries `tile_key` (`<n>_tile.jpg`) and no polygon crop keys | real |
+| `test_a_tile_record_keeps_its_tile_id_and_the_polygons_shown_as_rts` | a tile record holds `tile_id` and `polygons`; a polygon change is one create-only `override_tile_<batch>.jsonl` with source `tile-review/<batch>` | real — staging reads `polygons` to decide what may be 1; the file name keeps the two campaigns' same-numbered batches apart |
+| `test_a_tile_submit_with_inconsistent_polygons_is_refused` (×6) | a `select` that approves nothing; an approved polygon cut by the edge, of another tile, or changed in the same submit; a change outside the batch; a change that is not `unsure`/`false` → `ValueError`, nothing written | real — the record is the only proof of what the reviewer saw |
+| `test_a_tile_campaign_without_a_census_refuses_a_polygon_change` | no census → a polygon change is an error, not dropped | real |
+| `test_an_unknown_unit_is_refused` | `unit` outside polygon / tile → `ValueError` | shallow |
 
 ### [test_review_app.py](test_review_app.py)
 
@@ -1269,6 +1274,10 @@ plus a stubbed IAP verifier, via FastAPI's `TestClient`.
 | `test_revisit_items_carry_outlines_coloured_by_the_census_now` | a batch with an outline file: each ring is tagged `target`, its census verdict, or `unreviewed`; the target's `census_verdict` is served | real — the page's colours |
 | `test_a_batch_without_an_outline_file_has_no_outlines` | no outline file → no `outlines` key (the page falls back to burned-in crops); `census_verdict` is None for an unreviewed id | real |
 | `test_revisit_unsure_and_no_overwrite_the_census_on_submit` | end to end: submit writes the override file, `merge_verdicts` over the census files returns the override, the re-visit record keeps all four verdicts | real — the user-facing promise |
+| `test_the_tile_app_serves_its_own_page_and_its_verdicts` | `REVIEW_UNIT=tile`: `/` is `tile.html`, `/api/config` reports select / rework / drop | shallow — the page JS is not run; it was driven by hand in a browser on fake data (2026-12-23) |
+| `test_a_tile_item_carries_its_image_and_its_polygons_with_the_census_verdict_now` | an item has `tile_url`, `tile_id`, `win`, `nodata` and its polygons with `inside` and the census verdict now (`unreviewed` when none); the image is served | real — what the page draws as the label |
+| `test_a_tile_batch_submits_verdicts_polygon_changes_and_what_was_approved` | end to end: `verdicts` + `changes` + `polygons` → the tile record and the census override | real |
+| `test_a_tile_select_that_approves_nothing_is_a_400` | the store's refusal reaches the client as a 400 | real |
 
 ### [test_review_merge.py](test_review_merge.py)
 
@@ -1379,7 +1388,8 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 | `test_negative_window_excludes_open_and_rts_polygons` | a hard-negative window avoids nearby rts and unreviewed polygons | real — rule 2 |
 | `test_negative_seed_without_a_pure_window_is_not_placed` | an unsure polygon closer than the margin leaves the seed unplaced | real |
 | `test_a_seed_inside_an_accepted_window_joins_it` | the second seed joins; one window | real |
-| `test_new_windows_respect_the_iou_cap` | two nearby seeds' windows overlap by IoU ≤ 0.25 | real |
+| `test_positive_windows_never_overlap` | two nearby positive seeds get windows with no shared area | real — a tile is reviewed once and a hand-drawn shape belongs to one tile (§4, §8) |
+| `test_a_negative_window_may_overlap_a_positive_one_up_to_the_iou_cap` | a positive–negative pair still overlaps, by IoU ≤ 0.25 | real — the stricter rule is for positive pairs only |
 | `test_uncovered_windows_and_taken_tile_ids_are_skipped` | `covered` and `taken_ids` rule windows out | real |
 | `test_a_staged_tile_id_carries_the_imagery_year_and_a_bare_id_is_2024` | `staged_tile_id` appends `_<year>`; `taken_windows` returns only the pool's windows of that year, a bare id counting as 2024 | real — the same ground in another year is a different tile |
 | `test_placement_is_deterministic` | same input, same windows | real |
@@ -1410,16 +1420,28 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 | `test_a_ring_lands_at_its_place_in_the_crop` | 0–1 crop coordinates with y down, as `render_crop` maps the crop to the image | real — a wrong axis draws every outline in the wrong place |
 | `test_a_batch_outlines_the_target_and_its_neighbours_in_both_views` | tight and wide views hold the polygons whose bbox meets them, target included | real |
 
+### [test_build_tile_review.py](test_build_tile_review.py)
+
+`scripts/build_tile_review.py` — the image frame and outline entry of a tile under per-tile review (`data/mining.md` §8.1). Geometry only; the image read needs torch and the quads.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_the_image_is_the_tile_plus_a_margin_on_the_pixel_grid` | the view is the window grown by 64 px on every side, 640 px across | real — read without resampling |
+| `test_an_entry_says_where_the_tile_is_and_which_polygons_lie_wholly_inside_it` | `win` in image coordinates; `inside` 1 only for a polygon wholly in the tile; a polygon outside the image is left out | real — `inside` decides 1 against 255 on the page |
+| `test_rings_are_image_coordinates_with_y_down` | a polygon at the tile's lower-left corner lands at the image's lower left | real — a wrong axis draws every label in the wrong place |
+
 ### [test_mine_select.py](test_mine_select.py)
 
-`scripts/mine_select.py` — census → windows, categorisation queue, cross check, report (`data/mining.md` §3–§7, §9, §10, §12). Synthetic census and three regions; GPU-free, network-free.
+`scripts/mine_select.py` — census → windows, tile review queue, cross check, report (`data/mining.md` §3–§7, §9, §10, §12). Synthetic census and three regions; GPU-free, network-free.
 
 | Test | Checks | Strictness |
 |---|---|---|
 | `test_windows_touching_a_held_out_region_go_to_the_held_out_root` | root = held-out exactly when the footprint touches a val/test region | real — leakage guard |
-| `test_the_queue_puts_the_unrepresented_region_first_and_holds_every_contained_rts` | queue order by region priority; a joined seed shares its window's rank; context columns present | real |
+| `test_the_queue_holds_each_positive_tile_once_and_the_unrepresented_region_first` | one row per positive tile, its id the tile's plan rank; order by region priority; negatives are not queued; context columns present | real |
+| `test_a_tile_a_root_already_holds_is_not_queued_again` | a positive window staged for this year leaves the queue | real |
+| `test_a_restart_keeps_staged_and_negative_windows_and_places_the_other_positives_anew` | `restart_positives`: staged positives and negatives keep their windows; an unstaged positive that overlapped is placed again without overlap and is queued | real — the one-time switch of plan lineage (§10) |
 | `test_known_slumps_block_negatives_and_are_reported` | false on a known slump → listed, no window; rts on one → confirmation; negatives avoid known slumps | real — §7 |
-| `test_a_rerun_on_a_larger_census_keeps_every_earlier_window` | `previous=` keeps every tile_id and origin; newly decided polygons get windows and queue rows | real — append-only |
+| `test_a_rerun_on_a_larger_census_keeps_every_earlier_window` | `previous=` keeps every tile_id, origin and rank; newly decided polygons get windows; the queue holds positive tiles only | real — append-only; a tile's number is its rank |
 | `test_an_earlier_negative_window_that_is_no_longer_pure_is_retired` | a fixed negative window whose seed became `disputed` is inactive, reason `impure` | real |
 | `test_a_polygon_touching_a_negative_window_edge_does_not_retire_it` | an edge contact (no pixel inside) leaves the window active | real — found on the live census: 29 grid-aligned polygons touch negative windows |
 | `test_a_window_is_taken_only_by_a_pool_tile_of_the_same_imagery_year` | a pool tile at the same centre blocks the window when it is `_2025`, not when it is a bare (2024) id | real |
@@ -1429,7 +1451,7 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 
 ### [test_mine_stage.py](test_mine_stage.py)
 
-`scripts/mine_stage.py` — plan + categorisation + edits → one staged subset (`data/mining.md` §5, §8, §9, §10, §12; `versions.yaml` SCHEME 4). Imagery faked; GPU-free, network-free, torch-free.
+`scripts/mine_stage.py` — plan + review verdicts + edits → one staged subset (`data/mining.md` §5, §8, §9, §10, §12; `versions.yaml` SCHEME 4). Imagery faked; GPU-free, network-free, torch-free.
 
 | Test | Checks | Strictness |
 |---|---|---|
@@ -1445,7 +1467,13 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 | `test_an_increment_holds_only_windows_no_earlier_subset_of_that_year_staged` | a window the pool holds as `_2025` is skipped and counted `already_staged`; the same window as a bare id or `_2023` is not | real — a later freeze holds only new tiles |
 | `test_an_existing_subset_folder_is_never_overwritten` | staging into an existing subset folder → `FileExistsError` | real |
 | `test_version_json_records_the_freeze` | subset name, folder, snapshot hashes, counts; no data id | real |
-| `test_staging_takes_only_a_name_the_registry_holds_open_for_this_census` | `check_registered`: unregistered, frozen (has `sha256`), another source, or a `heldout_from` that is not where the pool's splits come from → `ValueError` | real |
+| `test_staging_takes_only_a_name_the_registry_holds_open_for_this_census` | `check_registered`: unregistered, frozen (has `sha256`), another source, a name whose kind is not `--kind`, or a `heldout_from` that is not where the pool's splits come from → `ValueError` | real |
+| `test_only_a_selected_or_redrawn_tile_is_staged` | per-tile review: `select` is staged; `rework`, `drop` and unreviewed are skipped and counted; a `rework` goes to the rework list | real — nothing reaches training without a tile verdict (§8.1) |
+| `test_a_selected_tile_labels_only_the_polygons_the_reviewer_saw_as_rts` | a census `rts` the tile record does not list is 255; the background is 0 to the corners | real — the first round alone never makes a 1 (§1) |
+| `test_a_rework_tile_waits_in_the_rework_list_with_a_draft_label` | `rework_list.gpkg`: `windows` with `done` 0; draft `labels` give 1 only to polygons the reviewer saw as RTS | real |
+| `test_a_redrawn_tile_is_staged_exactly_as_drawn` | a done window: 1 and 255 as drawn (255 wins), category `reworked`; a window not marked done stays in the list | real |
+| `test_bad_redrawn_labels_fail_loudly` | a value outside {1, 255}, or a done window the plan lacks → `ValueError` | real |
+| `test_tile_reviews_come_from_the_campaign_records` | `tile_reviews_from`: verdict + approved ids per tile; a replicate disagreement leaves the tile unreviewed; a record whose `tile_id` is not the plan's window of that number is refused | real — verdicts of another plan lineage must not land on other tiles |
 
 The real imagery path (`inference.tiles` readers, Requester Pays, the S2 bucket rewrite) is not unit-tested; it was smoke-run on 3 live 2025 windows on 2026-11-20.
 
@@ -1534,6 +1562,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-23 — Per-tile positive review (`data/mining.md` §8.1): new `test_build_tile_review.py` (3); `+6` in `test_mine_stage.py` (select / rework / redrawn / lineage guard), `+10` in `test_review_store.py` and `+4` in `test_review_app.py` (tile unit), `+2` in `test_mine_select.py` (staged tile leaves the queue, restart), `+1` in `test_mining.py` (positive windows never overlap). The queue tests were rewritten: a queue row is now a tile, not a polygon. Written after the code, not before. Green: 245 passed across the 14 mining, review, claim, versions and config files (geopandas env without torch). The page JS is not run by pytest; it was driven in a browser against the app on fake data — keys, the imagery-gap refusal, a polygon change, submit. Not run: `build_tile_review.py` `main` (needs torch and the quads) and anything on the VM.
 - 2026-12-23 — `+1` in `test_mine_stage.py` (`batched_map`), after the first full negative run was killed for memory.
 - 2026-12-22 — Contact sheets: new `test_render_contact_sheets.py` (2), written with the script, not before it. Green: 2 passed.
 - 2026-12-22 — Unseen ground (`data/mining.md` §5): `+1` in `test_mining.py` (`ignore_unseen`) and `+1` in `test_mine_stage.py` (end to end through staging). Written before the code and seen failing. Green: 46 passed in the two files.

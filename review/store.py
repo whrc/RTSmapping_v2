@@ -29,8 +29,15 @@ logger = logging.getLogger(__name__)
 VERDICTS = ("rts", "false", "unsure")
 
 # Census verdicts another campaign may write back to the census. The positive
-# re-visit app (data/mining.md §8) can demote a census `rts` to one of these.
+# re-visit app and the tile review (data/mining.md §8) can demote a census `rts`
+# to one of these.
 OVERRIDES = ("unsure", "false")
+
+# What a campaign's items are. `polygon`: one candidate polygon, two crops (the
+# census and the positive re-visit app). `tile`: one training tile, judged whole
+# (data/mining.md §8) — the item id is then the tile's number, and the batch's
+# outline file describes the tile and the polygons in it.
+UNITS = ("polygon", "tile")
 
 # How long a claimed batch stays claimed, in SECONDS, measured from the last
 # heartbeat (`inference.claim.ClaimStore.reclaim_if_stale`).
@@ -63,14 +70,19 @@ class ReviewStore:
         census: the census this campaign writes back to, or None. When set,
             a submitted verdict in :data:`OVERRIDES` also becomes a census
             override (:meth:`CensusStatus.write_overrides`).
+        unit: what an item is, one of :data:`UNITS`.
     """
 
     def __init__(self, bucket, manifest: pd.DataFrame, base_prefix: str,
                  crop_prefix: str, verdicts: tuple[str, ...] = VERDICTS,
-                 census: Optional["CensusStatus"] = None) -> None:
+                 census: Optional["CensusStatus"] = None,
+                 unit: str = "polygon") -> None:
+        if unit not in UNITS:
+            raise ValueError(f"unit must be one of {UNITS}, not {unit!r}")
         self.bucket = bucket
         self.verdicts = tuple(verdicts)
         self.census = census
+        self.unit = unit
         self.manifest = manifest
         self.base = base_prefix.strip("/")
         self.crop_prefix = crop_prefix.strip("/")
@@ -112,6 +124,13 @@ class ReviewStore:
     def batch_items(self, batch_id: str) -> list[dict]:
         """The batch's items in presentation order, with crop object keys."""
         grp = self._by_batch[batch_id]
+        if self.unit == "tile":
+            return [{
+                "rts_id": int(r.rts_id),
+                "lat": float(r.centroid_lat),
+                "lon": float(r.centroid_lon),
+                "tile_key": f"{self.crop_prefix}/{int(r.rts_id)}_tile.jpg",
+            } for r in grp.itertuples()]
         return [{
             "rts_id": int(r.rts_id),
             "max_prob": float(r.max_prob),
@@ -130,7 +149,9 @@ class ReviewStore:
         """The batch's outline file (`scripts/build_revisit_outlines.py`), or None.
 
         ``{rts_id: {"t": [[id, [x0, y0, x1, y1, …]], …], "w": […]}}`` with
-        rings in 0–1 crop coordinates, y down.
+        rings in 0–1 crop coordinates, y down. For a tile campaign
+        (`scripts/build_tile_review.py`): ``{tile number: {"tile_id", "win",
+        "nodata", "polys": [[id, inside, [x0, y0, …]], …]}}``.
         """
         from google.api_core.exceptions import NotFound
 
@@ -151,8 +172,9 @@ class ReviewStore:
     def _verdict_key(self, batch_id: str) -> str:
         return f"{self.base}/verdicts/{batch_id}.jsonl"
 
-    def submit(self, reviewer: str, batch_id: str,
-               verdicts: dict[int, str]) -> bool:
+    def submit(self, reviewer: str, batch_id: str, verdicts: dict[int, str],
+               changes: Optional[dict[int, str]] = None,
+               polygons: Optional[dict[int, list[int]]] = None) -> bool:
         """Write a completed batch's verdicts and release the claim.
 
         Idempotent: submitting a batch that is already ``done`` is accepted and
@@ -164,6 +186,12 @@ class ReviewStore:
             batch_id: the claimed batch.
             verdicts: ``{rts_id: verdict}``; every id must belong to the batch
                 and every verdict must be in the campaign's vocabulary.
+            changes: tile campaigns only — ``{polygon rts_id: unsure|false}``,
+                census verdicts the reviewer changed for polygons in the
+                batch's tiles.
+            polygons: tile campaigns only — ``{tile number: [rts_id, …]}``, the
+                polygons each tile showed as RTS when it was judged. Only these
+                may become label 1 (data/mining.md §5).
 
         Returns:
             True if this call wrote the batch, False if it was already done.
@@ -193,12 +221,19 @@ class ReviewStore:
         if bad:
             raise ValueError(f"invalid verdicts: {sorted(bad)}")
 
+        extra: dict[int, dict] = {}
+        if self.unit == "tile":
+            changes = {int(i): v for i, v in (changes or {}).items()}
+            extra = self._tile_fields(batch_id, verdicts, changes, polygons or {})
+        else:
+            changes = {i: v for i, v in verdicts.items()
+                       if v in self.census_overrides()}
         # Census first: if this fails, the batch is not done and a retry
         # writes both. A retry after it succeeded finds the file and moves on.
-        changes = {i: v for i, v in verdicts.items()
-                   if v in self.census_overrides()}
         if changes:
-            self.census.write_overrides(reviewer, batch_id, changes)
+            self.census.write_overrides(
+                reviewer, batch_id, changes,
+                tag="tile" if self.unit == "tile" else "revisit")
 
         injected = set(self._by_batch[batch_id]
                        .loc[lambda d: d["injected"], "rts_id"].astype(int))
@@ -206,7 +241,7 @@ class ReviewStore:
         lines = [json.dumps({
             "rts_id": int(i), "verdict": v, "reviewer": reviewer,
             "batch_id": batch_id, "injected": int(i) in injected,
-            "reviewed_at": now,
+            "reviewed_at": now, **extra.get(int(i), {}),
         }) for i, v in sorted(verdicts.items())]
         self.bucket.blob(self._verdict_key(batch_id)).upload_from_string(
             "\n".join(lines))
@@ -214,6 +249,50 @@ class ReviewStore:
         logger.info("reviewer %s submitted %s (%d verdicts)", reviewer,
                     batch_id, len(verdicts))
         return True
+
+    def _tile_fields(self, batch_id: str, verdicts: dict[int, str],
+                     changes: dict[int, str],
+                     polygons: dict[int, list[int]]) -> dict[int, dict]:
+        """Check a tile batch's polygon data; return each record's extra fields.
+
+        A tile's record carries its ``tile_id`` and ``polygons``: the RTS
+        polygons wholly inside the tile that the reviewer saw as RTS and did
+        not change. Staging labels only those 1, so a polygon the census
+        confirms after the review cannot enter a label nobody looked at.
+
+        Raises:
+            ValueError: on a polygon outside the batch's tiles, a census change
+                with no census or a bad verdict, or a ``select`` with no RTS.
+        """
+        tiles = self.batch_outlines(batch_id)
+        if tiles is None:
+            raise ValueError(f"batch {batch_id} has no outline file")
+        if changes and self.census is None:
+            raise ValueError("this campaign has no census to write changes to")
+        bad = {v for v in changes.values() if v not in OVERRIDES}
+        if bad:
+            raise ValueError(f"not a census change: {sorted(bad)}")
+        inside = {int(no): {int(p[0]) for p in t["polys"] if p[1]}
+                  for no, t in tiles.items()}
+        stray = set(changes) - set().union(*inside.values())
+        if stray:
+            raise ValueError(f"changed polygons not in batch {batch_id}: "
+                             f"{sorted(stray)[:5]}")
+        out = {}
+        for no, verdict in verdicts.items():
+            no = int(no)
+            if no not in inside:
+                raise ValueError(f"tile {no} is not in batch {batch_id}'s "
+                                 f"outline file")
+            shown = {int(p) for p in polygons.get(no, [])}
+            if not shown <= inside[no] or shown & set(changes):
+                raise ValueError(f"tile {no}: polygons {sorted(shown)} are not "
+                                 f"its unchanged RTS polygons")
+            if verdict == "select" and not shown:
+                raise ValueError(f"tile {no}: select needs at least one RTS")
+            out[no] = {"tile_id": tiles[str(no)]["tile_id"],
+                       "polygons": sorted(shown)}
+        return out
 
     def read_verdicts(self, batch_ids: Optional[Iterable[str]] = None
                       ) -> pd.DataFrame:
@@ -266,6 +345,10 @@ class ReviewStore:
         }
 
 
+# Campaigns that write census overrides: file tag → the record's `source`.
+OVERRIDE_SOURCES = {"revisit": "positive-revisit", "tile": "tile-review"}
+
+
 class CensusStatus:
     """The census's current verdict per polygon, as another campaign sees it.
 
@@ -314,10 +397,10 @@ class CensusStatus:
         return hit[1] if hit else None
 
     def write_overrides(self, reviewer: str, source_batch: str,
-                        changes: dict[int, str]) -> None:
+                        changes: dict[int, str], tag: str = "revisit") -> None:
         """Write census verdicts that replace the current ones.
 
-        One create-only file, ``verdicts/override_revisit_<batch>.jsonl``, in the
+        One create-only file, ``verdicts/override_<tag>_<batch>.jsonl``, in the
         census record shape plus ``override``, ``previous_verdict`` and
         ``source``. A later ``reviewed_at`` is what makes it win in every
         reader. If the file exists already (a retried submit), it is kept.
@@ -326,6 +409,9 @@ class CensusStatus:
             reviewer: who decided.
             source_batch: the batch of the campaign that decided.
             changes: ``{rts_id: verdict}``, verdicts in :data:`OVERRIDES`.
+            tag: the campaign that decided, a key of :data:`OVERRIDE_SOURCES`.
+                Every campaign numbers its batches from b00000, so the tag keeps
+                two campaigns' files apart.
 
         Raises:
             ValueError: on an id the census does not cover, or a bad verdict.
@@ -345,9 +431,9 @@ class CensusStatus:
             "batch_id": self.batch_of[int(i)], "injected": False,
             "reviewed_at": now, "override": True,
             "previous_verdict": self.verdict(i),
-            "source": f"positive-revisit/{source_batch}",
+            "source": f"{OVERRIDE_SOURCES[tag]}/{source_batch}",
         }) for i, v in sorted(changes.items())]
-        key = f"{self.prefix}override_revisit_{source_batch}.jsonl"
+        key = f"{self.prefix}override_{tag}_{source_batch}.jsonl"
         try:
             self.bucket.blob(key).upload_from_string("\n".join(lines),
                                                      if_generation_match=0)

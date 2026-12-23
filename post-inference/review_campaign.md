@@ -671,6 +671,15 @@ plus `override: true`, `previous_verdict` and `source`. Its `reviewed_at` is lat
 them on purpose: the agreement sample pairs replicates with the original verdict, and
 `data.mining.census_parity` counts originals only. Census progress (done markers) does not change.
 
+**The tile review (from 2026-12-23).** The same container slot can run the per-tile positive review
+instead (`data/mining.md` §8.1): `MINING_UNIT=tile` sets `REVIEW_UNIT=tile`, the app serves
+`review/static/tile.html`, an item is one training tile (its id is the tile's number in the mining
+plan), the vocabulary is `select,rework,drop`, and `MINING_CROPS` points at its own image archive
+(one image per tile). Its census overrides go to `verdicts/override_tile_<batch>.jsonl` — both
+campaigns number their batches from b00000, so the file name carries the campaign — with `source`
+`tile-review/<batch>`. A tile record also keeps `tile_id` and `polygons`. Deploying it replaces the
+per-polygon re-visit queue on :8080, which is closed.
+
 **Live outlines.** The census crops have their neighbour outlines burned in, uncoloured by verdict.
 For the re-visit app, `scripts/build_revisit_outlines.py` writes the outline geometry of every crop
 to `<REVIEW_PREFIX>/outlines/<batch>.json`; the app adds each polygon's census verdict at the time it

@@ -273,3 +273,76 @@ def test_an_override_for_an_id_the_census_lacks_is_refused():
         census.write_overrides("ann", "b00000", {99: "false"})
     with pytest.raises(ValueError, match="not a census override"):
         census.write_overrides("ann", "b00000", {1: "rts"})
+
+
+# --- the tile review: one item is one training tile (data/mining.md §8) -----
+RING = [0.4, 0.4, 0.6, 0.4, 0.6, 0.6]
+
+
+def _tile_store(census: bool = True):
+    """Batch b00000 holds tiles 1–4; each tile i holds polygon 10+i inside, and 20+i cut by its edge."""
+    from review.store import CensusStatus
+
+    bucket = _FakeBucket()
+    bucket.blob("campaign/tiles/outlines/b00000.json").upload_from_string(json.dumps(
+        {str(i): {"tile_id": f"tile{i}", "win": [0.1, 0.1, 0.9, 0.9], "nodata": False,
+                  "polys": [[10 + i, 1, RING], [20 + i, 0, RING]]} for i in range(1, 5)}))
+    status = None
+    if census:
+        status = CensusStatus(bucket, "census/review", pd.DataFrame(
+            {"rts_id": range(11, 25), "batch_id": "c0", "injected": False}))
+    return ReviewStore(bucket, _manifest(), "campaign/tiles", "campaign/tile_crops",
+                       ("select", "rework", "drop"), status, unit="tile"), bucket
+
+
+def test_a_tile_item_points_at_its_one_image():
+    store, _ = _tile_store()
+    first = store.batch_items("b00000")[0]
+    assert first["tile_key"] == "campaign/tile_crops/1_tile.jpg" and "tight_key" not in first
+
+
+def test_a_tile_record_keeps_its_tile_id_and_the_polygons_shown_as_rts():
+    store, bucket = _tile_store()
+    store.claim_next("ann")
+    assert store.submit("ann", "b00000", {1: "select", 2: "rework", 3: "drop", 4: "select"},
+                        changes={13: "false"}, polygons={1: [11], 2: [12], 4: [14]})
+    recs = {r["rts_id"]: r for r in map(json.loads, bucket.blob(
+        "campaign/tiles/verdicts/b00000.jsonl").download_as_text().splitlines())}
+    assert (recs[1]["verdict"], recs[1]["tile_id"], recs[1]["polygons"]) == ("select", "tile1", [11])
+    assert recs[3]["polygons"] == []
+    # The change is a census override, in a file of its own campaign: the re-visit app's
+    # batches are numbered from b00000 too.
+    over = [json.loads(ln) for ln in bucket.blob(
+        "census/review/verdicts/override_tile_b00000.jsonl").download_as_text().splitlines()]
+    assert [(o["rts_id"], o["verdict"], o["override"], o["source"]) for o in over] == \
+        [(13, "false", True, "tile-review/b00000")]
+
+
+@pytest.mark.parametrize("kw, needle", [
+    (dict(polygons={1: [], 4: [14]}), "select needs"),                    # nothing would be 1
+    (dict(polygons={1: [21], 4: [14]}), "not its unchanged RTS"),         # cut by the tile edge
+    (dict(polygons={1: [12], 4: [14]}), "not its unchanged RTS"),         # another tile's polygon
+    (dict(polygons={1: [11], 4: [14]}, changes={11: "false"}), "not its unchanged RTS"),
+    (dict(polygons={1: [11], 4: [14]}, changes={99: "false"}), "not in batch"),
+    (dict(polygons={1: [11], 4: [14]}, changes={12: "asis"}), "not a census change"),
+])
+def test_a_tile_submit_with_inconsistent_polygons_is_refused(kw, needle):
+    store, bucket = _tile_store()
+    store.claim_next("ann")
+    with pytest.raises(ValueError, match=needle):
+        store.submit("ann", "b00000", {1: "select", 2: "rework", 3: "drop", 4: "select"}, **kw)
+    assert "b00000" not in store.done_ids()
+    assert not any("override" in b.name for b in bucket.list_blobs(prefix="census/"))
+
+
+def test_a_tile_campaign_without_a_census_refuses_a_polygon_change():
+    store, _ = _tile_store(census=False)
+    store.claim_next("ann")
+    with pytest.raises(ValueError, match="no census"):
+        store.submit("ann", "b00000", {1: "drop", 2: "drop", 3: "drop", 4: "drop"},
+                     changes={11: "false"})
+
+
+def test_an_unknown_unit_is_refused():
+    with pytest.raises(ValueError, match="unit"):
+        ReviewStore(_FakeBucket(), _manifest(), "p", "c", unit="quad")

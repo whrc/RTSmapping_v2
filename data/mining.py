@@ -43,7 +43,8 @@ class MiningParams:
 
     margin_px: int = 16                # §4 seed bbox to window edge
     search_step_px: int = 32           # §4 coarse offset grid
-    max_window_iou: float = 0.25       # §4 overlap allowed between accepted windows
+    max_window_iou: float = 0.25       # §4 overlap allowed between two windows, one of them negative
+    max_positive_iou: float = 0.0      # §4 two positive windows: none — a tile is reviewed once (§8)
     ring_frac: float = 0.15            # §5 ring width as a fraction of the equivalent radius
     ring_min_px: float = 2.0
     ring_max_px: float = 8.0
@@ -241,7 +242,9 @@ def place_windows(seeds: pd.DataFrame, census: gpd.GeoDataFrame, params: MiningP
         near = nearby(six, siy)
         if near:
             others = np.array([(wins[i]["ix"], wins[i]["iy"]) for i in near])
-            ok &= _iou(origins, others).max(axis=1) <= params.max_window_iou
+            cap = np.array([params.max_positive_iou if s.kind == wins[i]["kind"] == "positive"
+                            else params.max_window_iou for i in near])
+            ok &= (_iou(origins, others) <= cap).all(axis=1)
 
         cut = (inter & ~inside).sum(axis=1)
         n_open = (inter & is_open[idx]).sum(axis=1)

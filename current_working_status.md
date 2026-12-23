@@ -112,9 +112,27 @@ stand-in `gcloud` on the container's PATH only confirmed each file was there (`v
 `git_sha: unknown` for the same reason — the code went up as an archive). On the 7 GB VM use
 `--workers 4` and `GDAL_CACHEMAX=128`: 11,816 tiles took 49 min.
 
-Next: switch the rest of the queue to per-tile review (select / rework / drop on non-overlapping windows —
-spec not written). The `train.py` / `run_summary.json` side of the subset resolver has not run in the
-training image yet. `main` is ahead of `origin` by local commits only — nothing was pushed.
+Decided and built 2026-12-23 — **the positive review judges the training tile, not the polygon**
+(`data/mining.md` §8.1). A polygon's outline can be right while a slump beside it in the same tile is
+badly outlined or missing, so the reviewer now sees the exact window that would be staged, with the
+label it would get, and gives it *select*, *rework* (redraw in ArcGIS, missed slumps included) or
+*drop*. The census is the first round and has many false positives (a real slump rated `false` is
+rare), so a census `rts` alone never becomes label 1: only a polygon a *select* tile showed as RTS, or
+a hand-drawn shape. Positive windows no longer overlap. Code and tests are in; **nothing has run on a
+VM and the app is not deployed** — the per-polygon queue still serves on :8080. To start (runbook
+`data/mining.md` §13): (1) `mine_select.py --previous <plan 2026-12-17> --restart-positives` — a new
+plan lineage: negatives and the 379 staged positives keep their windows, every other positive seed is
+placed anew; (2) `build_review_manifest.py` on the new `queue.parquet`; (3) `build_tile_review.py`
+(one image per tile; needs the training image); (4) deploy with `MINING_UNIT=tile` — this resets the
+review VM for ~2 min and replaces the per-polygon queue. The page was driven in a browser on fake
+data only; `build_tile_review.py`'s image read has not run. `configs/mining/2025q3_south.yaml` now
+lists D4.0's four staged roots in `pool.roots`.
+
+The training side of the subset resolver was read and run against the real registry: `D4.0` gives the
+two `main/` roots, plus the two `holdout/` roots with `data.holdout: true`; `train.py` and
+`check_data.py` both call it and `run_summary.json` records the roots. It has not run in the training
+image, and there is no D4.0 training config yet. `main` is ahead of `origin` by local commits only —
+nothing was pushed.
 
 **Compute after PDG — plan adopted 2026-11-19.** Runbook `computing/gpu_operations.md`; prices,
 quota and the cost model `computing/infrastructure.md` §3a/§5. Decisions (2026-11-18): no fixed

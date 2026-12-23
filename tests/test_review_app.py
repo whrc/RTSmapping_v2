@@ -430,3 +430,89 @@ def test_connect_bills_the_configured_project(monkeypatch):
     monkeypatch.delenv("REVIEW_BILLING_PROJECT")
     app_mod._connect()
     assert seen["args"] == ("b", None)
+
+
+# --- the tile review app (data/mining.md §8) --------------------------------
+@pytest.fixture
+def tile_app(tmp_path, monkeypatch):
+    """The tile review over the 3-batch manifest. Batch b00000 = tiles 1–4; tile i holds
+    polygon 10+i wholly inside and polygon 20+i cut by its edge. The census says 11–13 rts."""
+    import json
+
+    import pandas as pd
+
+    bucket = _CropBucket()
+    manifest = tmp_path / "manifest.parquet"
+    _manifest().to_parquet(manifest, index=False)
+    census = tmp_path / "census.parquet"
+    pd.DataFrame({"rts_id": range(11, 25), "batch_id": "c0", "injected": False}
+                 ).to_parquet(census, index=False)
+    bucket.blob("census/review/verdicts/c0.jsonl").upload_from_string("\n".join(
+        json.dumps({"rts_id": i, "verdict": "rts", "reviewer": "cy", "batch_id": "c0",
+                    "injected": False, "reviewed_at": 1.0}) for i in (11, 12, 13)))
+    ring = [0.4, 0.4, 0.6, 0.4, 0.6, 0.6]
+    bucket.blob("campaign/tiles/outlines/b00000.json").upload_from_string(json.dumps(
+        {str(i): {"tile_id": f"tile{i}", "win": [0.1, 0.1, 0.9, 0.9], "nodata": i == 4,
+                  "polys": [[10 + i, 1, ring], [20 + i, 0, ring]]} for i in range(1, 5)}))
+    bucket.blob("campaign/tile_crops/1_tile.jpg").upload_from_string(b"jpeg-bytes")
+
+    for key, value in {"REVIEW_VERDICTS": "select,rework,drop", "REVIEW_UNIT": "tile",
+                       "REVIEW_NAME": "Tile review app", "CENSUS_PREFIX": "census/review",
+                       "CENSUS_MANIFEST": str(census), "REVIEW_BUCKET": "fake",
+                       "REVIEW_PREFIX": "campaign/tiles", "REVIEW_CROP_PREFIX": "campaign/tile_crops",
+                       "REVIEW_MANIFEST": str(manifest)}.items():
+        monkeypatch.setenv(key, value)
+
+    import review.app as app_mod
+    monkeypatch.setattr(app_mod, "_connect", lambda: bucket)
+    with TestClient(app_mod.app) as c:
+        yield c, bucket
+
+
+def test_the_tile_app_serves_its_own_page_and_its_verdicts(tile_app):
+    client, _ = tile_app
+    page = client.get("/").text
+    assert 'id="tile_row"' in page and "select" in page
+    assert client.get("/api/config").json()["verdicts"] == ["select", "rework", "drop"]
+
+
+def test_a_tile_item_carries_its_image_and_its_polygons_with_the_census_verdict_now(tile_app):
+    from review.app import CROP_VERSION
+
+    client, _ = tile_app
+    items = {i["rts_id"]: i for i in client.get("/api/next", params={"reviewer": "ann"}).json()["items"]}
+    first = items[1]
+    assert first["tile_url"] == f"/crop/campaign/tile_crops/1_tile.jpg?v={CROP_VERSION}"
+    assert first["tile_id"] == "tile1" and first["win"] == [0.1, 0.1, 0.9, 0.9]
+    assert [(p["id"], p["inside"], p["status"]) for p in first["polys"]] == \
+        [(11, True, "rts"), (21, False, "unreviewed")]
+    assert items[4]["nodata"] is True and items[1]["nodata"] is False
+    assert client.get(first["tile_url"]).content == b"jpeg-bytes"
+
+
+def test_a_tile_batch_submits_verdicts_polygon_changes_and_what_was_approved(tile_app):
+    import json
+
+    client, bucket = tile_app
+    batch = client.get("/api/next", params={"reviewer": "ann"}).json()["batch_id"]
+    body = {"reviewer": "ann", "batch_id": batch,
+            "verdicts": {"1": "select", "2": "drop", "3": "rework", "4": "drop"},
+            "changes": {"12": "false"}, "polygons": {"1": [11], "2": [], "3": [13], "4": []}}
+    assert client.post("/api/batch", json=body).json() == {"written": True}
+    recs = {r["rts_id"]: r for r in map(json.loads, bucket.blob(
+        "campaign/tiles/verdicts/b00000.jsonl").download_as_text().splitlines())}
+    assert recs[1]["polygons"] == [11] and recs[1]["tile_id"] == "tile1"
+    over = json.loads(bucket.blob(
+        "census/review/verdicts/override_tile_b00000.jsonl").download_as_text())
+    assert (over["rts_id"], over["verdict"], over["previous_verdict"]) == (12, "false", "rts")
+    # The next reviewer of a tile that holds polygon 12 sees the census as it is now.
+    assert client.get("/api/batch/b00000").status_code == 409
+
+
+def test_a_tile_select_that_approves_nothing_is_a_400(tile_app):
+    client, _ = tile_app
+    batch = client.get("/api/next", params={"reviewer": "ann"}).json()["batch_id"]
+    body = {"reviewer": "ann", "batch_id": batch, "polygons": {},
+            "verdicts": {"1": "select", "2": "drop", "3": "drop", "4": "drop"}}
+    r = client.post("/api/batch", json=body)
+    assert r.status_code == 400 and "select needs" in r.json()["detail"]

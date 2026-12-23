@@ -29,6 +29,11 @@ Configuration is entirely environment (Cloud Run env vars / Space secrets):
     REVIEW_NAME         optional; the name the page shows (default "RTS review
                         campaign"). The census runs as "Verdict app", the mining
                         categorisation as "Positive re-visit app".
+    REVIEW_UNIT         optional; `polygon` (default) or `tile`. A tile campaign
+                        judges whole training tiles (data/mining.md §8): the
+                        page is static/tile.html, REVIEW_CROP_PREFIX holds one
+                        `<tile number>_tile.jpg` per tile, and each batch needs
+                        its outline file (scripts/build_tile_review.py).
     CENSUS_PREFIX       optional; the census state prefix this campaign writes
                         back to. With CENSUS_MANIFEST, a submitted unsure / false
                         becomes a census override, and the outlines are coloured
@@ -171,16 +176,19 @@ async def _lifespan(_: FastAPI):
     manifest = _read_manifest(os.environ["REVIEW_MANIFEST"])
     vocabulary = os.environ.get("REVIEW_VERDICTS")
     verdicts = tuple(v.strip() for v in vocabulary.split(",")) if vocabulary else VERDICTS
+    unit = os.environ.get("REVIEW_UNIT") or "polygon"
     census = None
     if os.environ.get("CENSUS_PREFIX"):
         census = CensusStatus(_bucket, os.environ["CENSUS_PREFIX"],
                               _read_manifest(os.environ["CENSUS_MANIFEST"]))
         census.refresh()
-        _check_all_census_rts(manifest, census)
+        if unit == "polygon":
+            _check_all_census_rts(manifest, census)
     _store = ReviewStore(_bucket, manifest, os.environ["REVIEW_PREFIX"],
-                         os.environ["REVIEW_CROP_PREFIX"], verdicts, census)
-    logger.info("campaign loaded: %d items in %d batches, verdicts %s",
-                len(manifest), len(_store.batch_ids), ",".join(verdicts))
+                         os.environ["REVIEW_CROP_PREFIX"], verdicts, census,
+                         unit)
+    logger.info("campaign loaded: %d %s items in %d batches, verdicts %s",
+                len(manifest), unit, len(_store.batch_ids), ",".join(verdicts))
     _check_claim_permissions(_store)
     yield
 
@@ -287,6 +295,9 @@ class Submission(BaseModel):
     batch_id: str
     verdicts: dict[int, str]
     reviewer: str | None = None   # ignored when IAP supplies an identity
+    # Tile campaigns only (review.store.ReviewStore.submit).
+    changes: dict[int, str] = {}
+    polygons: dict[int, list[int]] = {}
 
 
 class Claim(BaseModel):
@@ -296,7 +307,8 @@ class Claim(BaseModel):
 
 @app.get("/")
 def index() -> FileResponse:
-    return FileResponse(STATIC / "rater.html")
+    return FileResponse(STATIC / ("tile.html" if _store.unit == "tile"
+                                  else "rater.html"))
 
 
 @app.get("/api/config")
@@ -340,7 +352,38 @@ def me(request: Request, reviewer: str | None = None) -> dict:
         return {"reviewer": None, "authenticated": False}
 
 
+def _tile_items(batch_id: str) -> list[dict]:
+    """A tile batch's items: the tile image and the polygons in it.
+
+    Each polygon carries ``inside`` (wholly inside the tile; a polygon the tile
+    edge cuts is ignore whatever its verdict) and ``status``, its census verdict
+    now or ``unreviewed``. The page draws the label from these.
+    """
+    census = _store.census
+    if census is not None:
+        census.refresh()
+    tiles = _store.batch_outlines(batch_id) or {}
+    items = []
+    for it in _store.batch_items(batch_id):
+        it = dict(it)
+        it["tile_url"] = _crop_url(it.pop("tile_key"))
+        tile = tiles.get(str(it["rts_id"]))
+        if tile:
+            it["tile_id"] = tile["tile_id"]
+            it["win"] = tile["win"]
+            it["nodata"] = bool(tile.get("nodata"))
+            it["polys"] = [{
+                "id": pid, "inside": bool(inside), "pts": pts,
+                "status": (census.verdict(pid) if census else None)
+                or "unreviewed",
+            } for pid, inside, pts in tile["polys"]]
+        items.append(it)
+    return items
+
+
 def _items_with_urls(batch_id: str) -> list[dict]:
+    if _store.unit == "tile":
+        return _tile_items(batch_id)
     census = _store.census
     outlines = None
     if census is not None:
@@ -406,7 +449,7 @@ def submit(request: Request, sub: Submission) -> dict:
     """Persist a completed batch. Idempotent — a retry is accepted, not doubled."""
     try:
         written = _store.submit(_reviewer(request, sub.reviewer), sub.batch_id,
-                                sub.verdicts)
+                                sub.verdicts, sub.changes, sub.polygons)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"written": written}
