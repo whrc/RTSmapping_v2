@@ -75,6 +75,7 @@ subsets:
   - name: 2025q3_south_neg_20261222
     meaning: Hard negatives of the 2025 South review census (2025 PlanetScope + S2 NDVI) — windows around verified false positives, decided automatically (plan 2026-12-17).
     heldout_from: D1.0
+    sha256: e05fee62fe632ff23ab7d0fae06ee902af8c51ec383b1c29718b4b7ec41200a2   # 2026-12-23, 11,818 files (11,816 tiles: main 10,421, holdout 1,395)
   - name: 2025q3_south_pos_poly_20261222
     meaning: Positives of the 2025 South review census, reviewed per label (re-visit batches b00000-b00003) — asis outlines are 1; drop, unedited adjust and ground outside the reviewed view are 255.
     heldout_from: D1.0

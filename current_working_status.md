@@ -91,9 +91,29 @@ year; no id goes into a path or metadata again. D1.0's folder is registered as s
 hash. Built and tested: the checker rules, `scripts/subset_hash.py`, `mine_stage.py --subset --kind`
 (one kind, only new windows, never overwrites), `resolve_subset_roots` for training configs. Review
 label counts 2026-12-22: 800 labels in 4 batches (asis 427, drop 281, adjust 57, false 21, unsure 14).
-Next: stage the hard negatives and the label-reviewed positives as D4.0's two subsets (ground outside
-the reviewed view → 255, not yet in the spec), contact-sheet review, freeze; then switch the rest of
-the queue to per-tile review (select / rework / drop on non-overlapping windows — spec not written).
+Staged 2026-12-22/23 on `rts-ops` from plan `2026-12-17` — D4.0's two subsets:
+- `2025q3_south_neg_20261222` — **frozen**: 11,816 hard negatives (main 10,421, held-out 1,395; one
+  window dropped for NoData), uploaded and hashed in `versions.yaml`. Against the lineage stats the
+  mean sits 0.7–0.9σ high with 1.7–2.2× the spread; a 192-tile sample shows why — about 6% are snow
+  and ice with rock (mean > 200) and much of the rest is bare mountain ground. Content, not a
+  radiometric fault: the positives staged by the same code sit within 0.15σ.
+- `2025q3_south_pos_poly_20261222` — **staged, not frozen**: 379 positives (main 351, held-out 28)
+  from the 800 reviewed labels, with the new rule of `data/mining.md` §5 (ground outside the reviewed
+  view is 255; median 2% of a tile, 16 tiles over half). It waits for the look by eye: pages in
+  `plan/2026-12-17/contact_sheets/2025q3_south_pos_poly_20261222/` (`scripts/render_contact_sheets.py`),
+  the staged copy in `/mnt/outputs/mining/D4.0/staged/` on `rts-ops`. 57 *adjust* polygons are in
+  `plan/2026-12-17/adjust_list.gpkg`.
+
+How the run was made, since the runbook alone does not get there: the `rts-train` image has the
+libraries but no `gcloud`, so the inputs were fetched into `--cache` with the host's `gcloud` and a
+stand-in `gcloud` on the container's PATH only confirmed each file was there (`version.json` records
+`git_sha: unknown` for the same reason — the code went up as an archive). On the 7 GB VM use
+`--workers 4` and `GDAL_CACHEMAX=128`: 11,816 tiles took 49 min.
+
+Next: after the look by eye — delete rejected tiles, upload, hash, list both subsets under D4.0. Then
+switch the rest of the queue to per-tile review (select / rework / drop on non-overlapping windows —
+spec not written). The `train.py` / `run_summary.json` side of the subset resolver has not run in the
+training image yet. `main` is ahead of `origin` by local commits only — nothing was pushed.
 
 **Compute after PDG — plan adopted 2026-11-19.** Runbook `computing/gpu_operations.md`; prices,
 quota and the cost model `computing/infrastructure.md` §3a/§5. Decisions (2026-11-18): no fixed
