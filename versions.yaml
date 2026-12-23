@@ -79,6 +79,7 @@ subsets:
   - name: 2025q3_south_pos_poly_20261222
     meaning: Positives of the 2025 South review census, reviewed per label (re-visit batches b00000-b00003) — asis outlines are 1; drop, unedited adjust and ground outside the reviewed view are 255.
     heldout_from: D1.0
+    sha256: 7e166eda830af4ecc5939388409897f9f8ed6df88dc00fa6cbaf813688a70cce   # 2026-12-23, 760 files (379 tiles: main 351, holdout 28); all passed the contact-sheet review
 
 data:
   - id: D0.1
@@ -118,9 +119,10 @@ data:
     doc: pretraining/pretraining.md
     physical: ["PRETRAIN_CORPUS under RTS_MODEL_V21/"]
   - id: D4.0
-    meaning: D1.0 plus tiles mined from the 2025 South review census (2025 PlanetScope + S2 NDVI) — hard negatives decided automatically, true positives reviewed per label. Its mined subsets (2025q3_south_neg_*, 2025q3_south_pos_poly_*) are registered and listed here when staging starts; later freezes of the same census are D4.1, D4.2, ...
+    meaning: D1.0 plus tiles mined from the 2025 South review census (2025 PlanetScope + S2 NDVI) — hard negatives decided automatically, true positives reviewed per label (re-visit batches b00000-b00003). Later freezes of the same census are D4.1, D4.2, ...
     status: candidate
     parent: D1.0
+    subsets: [D1.0, 2025q3_south_neg_20261222, 2025q3_south_pos_poly_20261222]
     doc: data/mining.md
 
 models:
