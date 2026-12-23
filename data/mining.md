@@ -60,7 +60,9 @@ outline, or it was drawn by hand.
   (the model's most confident mistakes first). A seed whose bounding box lies inside an accepted
   window joins it; otherwise its best window that overlaps no accepted window too much is accepted.
   Two positive windows do not overlap at all (`max_positive_iou` = 0): a tile is reviewed once, and
-  a hand-drawn shape belongs to exactly one tile (§8). A pair with a negative window may overlap up
+  a hand-drawn shape belongs to exactly one tile (§8). The cost is in dense slump fields, where a
+  seed between two accepted windows has no room for its own: on the 2026-12-23 census 1,379 of
+  12,650 positive seeds (11 %) got no window, against 18 when windows could overlap. A pair with a negative window may overlap up
   to IoU `max_window_iou`. A negative window additionally holds no `rts`, `unsure` or unreviewed
   polygon (bounding boxes, so the test errs towards rejecting).
 
@@ -346,8 +348,10 @@ gcloud storage rsync --billing-project abruptthawmapping /outputs/mining/D4.0/pl
 
 # review — build or grow the tile queue, render its page inputs, then (first time) start the :8080 app.
 #   build_tile_review.py needs torch (inference.tiles): run in rts-train.
+#   Batches of 50 tiles: a tile takes longer to judge than a polygon (the census uses 200).
 python scripts/build_review_manifest.py --attributes /outputs/mining/D4.0/plan_<date>/queue.parquet \
-    --out manifest.parquet --order-col rank --ascending --n-replicates <5 % of new items> [--append]
+    --out manifest.parquet --order-col rank --ascending --batch-size 50 \
+    --n-replicates <5 % of new items> [--append]
 gcloud storage cp --billing-project abruptthawmapping manifest.parquet <config tile_review.manifest>
 python scripts/build_tile_review.py --config configs/mining/2025q3_south.yaml \
     --plan /outputs/mining/D4.0/plan_<date> --out /outputs/mining/D4.0/tile_review

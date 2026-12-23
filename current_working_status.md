@@ -118,15 +118,31 @@ badly outlined or missing, so the reviewer now sees the exact window that would 
 label it would get, and gives it *select*, *rework* (redraw in ArcGIS, missed slumps included) or
 *drop*. The census is the first round and has many false positives (a real slump rated `false` is
 rare), so a census `rts` alone never becomes label 1: only a polygon a *select* tile showed as RTS, or
-a hand-drawn shape. Positive windows no longer overlap. Code and tests are in; **nothing has run on a
-VM and the app is not deployed** — the per-polygon queue still serves on :8080. To start (runbook
-`data/mining.md` §13): (1) `mine_select.py --previous <plan 2026-12-17> --restart-positives` — a new
-plan lineage: negatives and the 379 staged positives keep their windows, every other positive seed is
-placed anew; (2) `build_review_manifest.py` on the new `queue.parquet`; (3) `build_tile_review.py`
-(one image per tile; needs the training image); (4) deploy with `MINING_UNIT=tile` — this resets the
-review VM for ~2 min and replaces the per-polygon queue. The page was driven in a browser on fake
-data only; `build_tile_review.py`'s image read has not run. `configs/mining/2025q3_south.yaml` now
-lists D4.0's four staged roots in `pool.roots`.
+a hand-drawn shape. Positive windows no longer overlap.
+
+**Running since 2026-12-23: the tile review app on :8080** (<http://34.83.225.204:8080/>), in place of
+the per-polygon queue, which is closed (its batches b00004 and b00005 were claimed but never
+submitted). How it was started:
+- Plan `2026-12-23` — a new plan lineage (`--previous` plan `2026-12-17`, `--restart-positives`), on
+  the census of 172 batches (34,400 decided: 12,665 `rts`, 14,984 `false`, 6,751 `unsure`). 8,777
+  positive windows (7,792 main, 985 held-out), of which the 379 frozen ones kept their place, and
+  11,841 negative windows. The price of no overlap: 1,379 of 12,650 positive seeds (11 %) got no
+  window (18 in the old plan); 2,646 share a window with another seed.
+- Queue: 8,398 tiles in 168 batches of 50, plus 420 replicates; least-represented regions first.
+- Page inputs: 8,398 images (640 px, 578 MB) and 168 outline files, built on `rts-ops` in the
+  training image in 20 min; about 10 tiles have an imagery gap and can only be dropped.
+- Checked: the app against the real bucket before the deploy (items, polygons with census verdicts,
+  an image), then live — both apps answer, the census progress is unchanged, and the first tile shows
+  with its outline in a browser. No verdict was submitted on live data; the claim the check took
+  was released.
+
+Two things learned running it, not in the runbook: the deploy script runs on `rts-ops` (docker is
+there, and its service account may reset `rts-review`); and a `git archive` made on Windows turns
+shell scripts into CRLF, which bash on the VM refuses — pack with `-c core.autocrlf=false`.
+
+Next for positives: review tiles; then register `2025q3_south_pos_tile_<date>`, stage it
+(`--kind pos_tile`), give `rework_list.gpkg` to ArcGIS, look at the contact sheets, freeze — that
+subset makes D4.1.
 
 The training side of the subset resolver was read and run against the real registry: `D4.0` gives the
 two `main/` roots, plus the two `holdout/` roots with `data.holdout: true`; `train.py` and
