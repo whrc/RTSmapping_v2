@@ -105,6 +105,9 @@ Staged 2026-12-22/23 on `rts-ops` from plan `2026-12-17` — D4.0's two subsets:
   are in `plan/2026-12-17/adjust_list.gpkg`.
 
 D4.0 now lists its subsets (`D1.0` + the two above) and stays `candidate` until its gate run.
+No run has trained on it, and none is planned yet: the positives are not finished (the user,
+2026-12-23 — the per-tile review continues, to perhaps 2,000–3,000 positive tiles). The gate run
+waits for that freeze, so that the mined set is not 379 positives against 11,816 negatives.
 
 How the run was made, since the runbook alone does not get there: the `rts-train` image has the
 libraries but no `gcloud`, so the inputs were fetched into `--cache` with the host's `gcloud` and a
@@ -141,7 +144,7 @@ there, and its service account may reset `rts-review`); and a `git archive` made
 shell scripts into CRLF, which bash on the VM refuses — pack with `-c core.autocrlf=false`.
 
 Next for positives: review tiles; then register `2025q3_south_pos_tile_<date>`, stage it
-(`--kind pos_tile`), look at the contact sheets, freeze — that subset makes D4.1 and holds *select*
+(`--kind pos_tile`), look at the contact sheets, freeze — that subset goes into the next data id and holds *select*
 tiles only. **Rework is deferred** (the user, 2026-12-23: to be done afterwards). A *rework* verdict
 is only recorded for now; those tiles stay out of training, and nobody needs to act on the
 `rework_list.gpkg` that staging writes.
@@ -257,16 +260,18 @@ repointed at `abruptthawmapping`; the fleet and watcher are not yet drilled live
 2. **Run 2019 end-to-end to a delivered map** before starting 2020's inference. It exercises all
    twelve stages against the new project for the first time, and produces the merge/vectorize
    wallclock the cost model is missing — **no timing for either stage is recorded anywhere**.
-3. **Decide the per-year QC protocol before the first year reaches the gate**, not at it. 2025 South
-   was a 60,467-item census ≈ 134 person-hours. Six years of that is the largest cost in the
-   campaign and no quota grant touches it.
-4. **Revisit storage tiering at a checkpoint.** Acquiring hot is the decision taken; at full
-   footprint that is ~$3.5–3.8k/month. The existing policy — Coldline immediately, Archive once a
-   year's map is approved — takes it to roughly a tenth. `inference/` stays excluded regardless:
-   41.5M ~2.5 KB objects would each bill a 128 KiB minimum. **Live rule vs intent (2026-11-18):**
-   the bucket rule moves *all* of `global_quarterly/` and `S2_RGB/` to Coldline at 30 days, so
-   2019 and 2022 are already cold before their run, where reads bill per GET. Proposed: scope the
-   rule to finished years (`computing/gpu_operations.md` §4.2) — awaiting your go.
+3. **Per-year QC protocol — decided 2026-12-23** (`interannual_inference/README.md`, Human gates):
+   a year is not given a new census. Its candidates inherit the verdict of the reviewed polygon
+   they overlap in an already reviewed year (2025 South first); people review only what has no
+   match, highest `max_prob` first; 300 inherited `rts` and 300 inherited `false` are audited blind
+   each year, and a class that fails its audit is reviewed in full. How much this saves is not
+   known until 2019 is inferred and the match rate is measured. The matching step is not built.
+4. **Storage tiering — decided 2026-12-23: the lifecycle rule is not changed**
+   (`computing/infrastructure.md`). Every year goes to Coldline 30 days after it arrives and is
+   rewritten to Standard right before its run (about $400 once); holding a waiting year on Standard
+   instead costs about $220 a month, and years wait many months. Archive once a year's map is
+   approved still stands. `inference/` stays excluded regardless: 41.5M ~2.5 KB objects would each
+   bill a 128 KiB minimum.
 5. **Deferred**: North S2-RGB model; v3 backlog (re-stage, MAE SSL, multi-scale — see ledger
    "Deferred to v3").
 

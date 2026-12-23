@@ -161,6 +161,22 @@ Planet and S2 now share one us-west1 bucket, which removes the cross-project rea
 `S2_RGB/`; `inference/` is deliberately excluded — 41.5 M ~2.5 KB objects would each bill a 128 KiB
 minimum.
 
+**The rule stays as it is — every year goes to Coldline 30 days after it arrives (decided
+2026-12-23).** Narrowing it to finished years was proposed so that a year is not cold before its
+run. It was not adopted: a year waiting on Standard costs about $220 a month more than on Coldline
+(six years: $1,640 against $328 a month, `docs/interannual_planet_download_plan.md`), while moving
+a cold year back to Standard before its run costs about $400 once — and years wait many months,
+because they run one at a time and none of 2019–2024 has started inference. So: imagery waits on
+Coldline; right before a year's fleet starts, rewrite that year to Standard
+(`gcloud storage objects update "gs://rts-arctic-usw1/global_quarterly/Y/**" --storage-class=STANDARD`,
+the same for `S2_RGB/Y_south/`; inside a detached container). A rewrite makes new objects, so the
+same rule sends them back to Coldline 30 days later with no edit of the rule. Two things to watch:
+confirm on the first year that the rewrite reset the objects' creation time (one
+`gcloud storage objects describe`), and if a run's per-tile reads are still going after 25 days,
+rewrite the year again. `gpu_operations.md` §4.2 (on the unmerged branch `compute-job-machines`)
+still describes the proposal and must follow this when it is merged. This would change if years
+ran within about two months of arriving.
+
 **Region / throughput — CORRECTED 2026-07-07 (supersedes the 2026-07-06 "move the data to us-central1"
 plan).** The pan-Arctic inference bottleneck was **not** read locality — it was the **output write**. On
 the A100 master the per-tile probability-COG write ran *synchronously* in the batch loop and opened a

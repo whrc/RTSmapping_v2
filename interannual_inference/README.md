@@ -155,6 +155,40 @@ Two stages stop and wait for a person, and the driver will not pass them:
   `python interannual_inference/run_stage.py --year YYYY --stage drift_check --sign-off`.
 - **`qc`** — is the resulting map good enough to call delivered?
 
+### The `qc` protocol: review what differs from a reviewed year
+
+Decided 2026-12-23, before any year reached the gate. A census of every candidate, as for 2025
+South (60,167 polygons, about 134 person-hours — `post-inference/review_campaign.md`), cannot be
+repeated for six more years. It does not need to be: a slump stays where it is for years, and so
+does the ground the model mistakes for one. So a year is reviewed against the years already
+reviewed, and people look only at what is new.
+
+1. **Match.** A candidate of year Y matches a reviewed polygon of another year when their
+   intersection covers at least half of the smaller of the two. The reference is every year
+   already reviewed, the nearest in time first; 2025 South is the first reference, read with its
+   latest verdicts (second-round corrections included, `data/mining.md` §8).
+2. **Inherit.** A candidate that matches only `rts` polygons is `rts`; one that matches only
+   `false` polygons is `false`. The record keeps where the verdict came from.
+3. **Review the rest in the verdict app**, highest `max_prob` first, so the claim stays "every
+   polygon with `max_prob` ≥ p is decided": candidates with no match, and candidates whose match
+   is `unsure`, unreviewed or mixed.
+4. **Audit the inherited verdicts.** 300 inherited `rts` and 300 inherited `false`, drawn at random
+   (seed 42), are mixed into the review batches and rated blind. A class is accepted when its
+   audited error is no worse than the disagreement between two ratings of the same polygon in the
+   2025 census (its injected replicates, review_campaign.md §7) — inheritance is good enough when
+   it is as reliable as asking a person twice. A class that fails is reviewed in full for that
+   year. The `false` audit matters most for the series: a slump active in Y that had healed by
+   the reference year inherits `false`, and losing those would bias every year towards growth.
+5. **The gate.** The year is delivered when step 3 has reached the probability cut the product
+   states and both audits are recorded with the map. The sign-off is still a person's.
+
+Not known until 2019 is inferred: how many candidates match. That number sets the cost — if most
+match, a year is the audit (600 ratings) plus its new candidates; if few do, the protocol saves
+little and is reconsidered then. A later year inferred by a retrained model (`versions.yaml`) is
+matched the same way; its outlines differ, which the half-of-the-smaller rule tolerates.
+
+The matching step is not built; it is needed when 2019 reaches `vectorize`.
+
 ### The drift baseline is the 2025 *quad* sample, not the training stats
 
 `inference.md` §5.4's thresholds were written for tile samples. Comparing a random
