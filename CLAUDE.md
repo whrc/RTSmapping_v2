@@ -10,7 +10,6 @@ This is a **solo research project**. Prioritise simplicity, maintainability, and
 ```
 RTSmappingDL/
 ├── CLAUDE.md                  ← you are here
-├── .claude/skills/            ← implementation recipes (loaded on demand)
 ├── data/
 │   ├── data.md                ← data pipeline spec
 │   └── data_format.md         ← format standards for all data
@@ -28,7 +27,6 @@ RTSmappingDL/
 ├── models/                    ← model definitions
 ├── losses/                    ← loss functions
 ├── utils/                     ← shared utilities
-├── src/                       ← package init only
 ├── tests/                     ← unit and integration tests
 ├── configs/                   ← experiment YAML configs (one per experiment)
 ├── scripts/                   ← entry-point scripts
@@ -36,7 +34,6 @@ RTSmappingDL/
 │   ├── inference.py           ← inference entry point
 │   ├── check_data.py          ← standalone data validation script
 │   └── create_splits.py       ← generate splits.yaml from metadata + regions
-├── notebooks/                 ← exploration only, not production code
 └── docs/                      ← living documentation of results and decisions
 ```
 Not every directory is listed — `domain/`, `review/`, `deliverables/`, `plots/` and

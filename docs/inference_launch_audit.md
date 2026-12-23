@@ -301,7 +301,7 @@ KEEP (pending campaigns): `make_invisible_contact_sheet.py` (D1 label audit), `p
 (D2, awaiting 2023 imagery), `inference_feasibility.py` (§6.4 gate, deferred).
 
 Stale plan files in `~/.claude/plans/` (all superseded except `elegant-exploring-lemur.md` and this
-audit's plan): 11 files. `docs/superpowers/plans/2026-05-02-pre-smoke-fixes.md` (May-era).
+audit's plan): 11 files. `docs/archive/2026-05-02-pre-smoke-fixes.md` (May-era; moved there 2026-12-23).
 
 ## Track B (M1.1) swap-cost — for the record (decision already taken: keep M1.0)
 
