@@ -2,6 +2,11 @@
 
 > Canonical infra facts (projects, buckets, VM inventory, regions, the compute budget) live in
 > [infrastructure.md](infrastructure.md). This doc is the daily VM/SSH **how-to**.
+>
+> **PDG-era (history).** The VMs below (`gpu-vm-l4`, the A100 nodes) and the `vmup.ps1` /
+> external-IP workflow belong to `pdg-project-406720`, which closed 2026-08-31. Today's machines
+> are reached over IAP ([control_node.md](control_node.md) §3) and run as in
+> [gpu_operations.md](gpu_operations.md).
 
 ## Overview
 

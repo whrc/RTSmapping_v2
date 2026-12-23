@@ -173,8 +173,7 @@ the same for `S2_RGB/Y_south/`; inside a detached container). A rewrite makes ne
 same rule sends them back to Coldline 30 days later with no edit of the rule. Two things to watch:
 confirm on the first year that the rewrite reset the objects' creation time (one
 `gcloud storage objects describe`), and if a run's per-tile reads are still going after 25 days,
-rewrite the year again. `gpu_operations.md` §4.2 (on the unmerged branch `compute-job-machines`)
-still describes the proposal and must follow this when it is merged. This would change if years
+rewrite the year again. The steps are in [gpu_operations.md](gpu_operations.md) §4.2. This would change if years
 ran within about two months of arriving.
 
 **Region / throughput — CORRECTED 2026-07-07 (supersedes the 2026-07-06 "move the data to us-central1"

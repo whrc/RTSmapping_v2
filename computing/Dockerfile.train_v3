@@ -1,0 +1,63 @@
+# rts-train:v3 — the rts-train:v2 image on a Blackwell-capable base, for the G4 (RTX PRO 6000)
+# training VM. Why and how it is used: computing/gpu_operations.md.
+#
+# The one deliberate change from rts-train:v2 (Dockerfile.train) is the base tag, and with it
+# torch, torchvision and CUDA. Everything the project imports directly is pinned to the
+# version the M1.0 training run used (requirements_train_v3.lock), and pip is constrained so it
+# cannot replace NGC's torch. rts-train:v2 and rts-infer:v1 stay frozen.
+#
+# The base must suit the host: the DLVM family common-cu129-ubuntu-2204-nvidia-580 carries
+# CUDA 12.9 with driver 580, so the base is an NGC release on CUDA 12.9. Check after the build
+# that torch compiles for Blackwell — the list must include sm_120:
+#   docker run --rm --entrypoint python <image> -c \
+#     "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.get_arch_list())"
+#
+# Build on rts-cpu (no GPU needed), from the repo root:
+#   docker build -f computing/Dockerfile.train_v3 \
+#     -t us-west1-docker.pkg.dev/abruptthawmapping/rts/rts-train:v3 .
+#   docker push us-west1-docker.pkg.dev/abruptthawmapping/rts/rts-train:v3
+FROM nvcr.io/nvidia/pytorch:25.06-py3
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONUNBUFFERED=1
+
+# System dependencies for geospatial + GCS mounting (as in Dockerfile.train)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgdal-dev gdal-bin fuse curl ca-certificates gnupg \
+    && rm -rf /var/lib/apt/lists/*
+
+# gcsfuse, from the repo for this base's Ubuntu release
+RUN . /etc/os-release \
+    && curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
+        | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt gcsfuse-${VERSION_CODENAME} main" \
+        | tee /etc/apt/sources.list.d/gcsfuse.list \
+    && apt-get update && apt-get install -y gcsfuse \
+    && rm -rf /var/lib/apt/lists/*
+
+# Python deps: the lock, constrained to NGC's own torch stack. opencv 4.11's
+# typing/__init__.py references cv2.dnn.DictValue, absent in NGC's cv2 build — the same
+# patch Dockerfile.train applies, located without importing cv2.
+WORKDIR /app
+COPY computing/requirements_train_v3.lock /tmp/requirements.lock
+RUN pip list --format=freeze | grep -iE '^(torch|torchvision|triton|pytorch-triton)==' > /tmp/ngc-torch.txt; \
+    pip install --no-cache-dir -r /tmp/requirements.lock -c /tmp/ngc-torch.txt \
+    && CV2_DIR=$(python -c "import importlib.util, os; print(os.path.dirname(importlib.util.find_spec('cv2').origin))") \
+    && (sed -i 's/LayerId = cv2.dnn.DictValue/LayerId = object  # patched: absent in NGC cv2/' \
+          "$CV2_DIR/typing/__init__.py" 2>/dev/null || true)
+
+# Source code
+COPY data/ /app/data/
+COPY models/ /app/models/
+COPY losses/ /app/losses/
+COPY training/ /app/training/
+COPY inference/ /app/inference/
+COPY utils/ /app/utils/
+COPY configs/ /app/configs/
+COPY scripts/ /app/scripts/
+
+# Mount points for gcsfuse and writable outputs
+RUN mkdir -p /data /outputs
+
+ENTRYPOINT ["python", "-u"]
+CMD ["scripts/train.py", "--config", "configs/baseline.yaml"]

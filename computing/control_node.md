@@ -188,6 +188,10 @@ of it. `vmup.ps1` is no longer used; delete your desktop shortcut.
 | Planet acquisition (`run_year.sh`) | `rts-ops`, in `tmux` | Runs for days; shared with Heidi |
 | S2 export driver | `rts-ops`, in `tmux` | Polls GEE for days |
 | Cron alerters | `rts-ops` | Must fire every 10 min regardless of your desk |
+| The GPU watcher (`scripts/gpu_watcher.py`) | `rts-ops`, cron every 5 min | Restarts preempted training, stops finished fleets — [gpu_operations.md](gpu_operations.md) §2 |
+| Training waves | `rts-train` | Started with `computing/train_wave.sh`; powers itself off |
+| Inference | `rts-infer-<year>` fleets | Created by the interannual `infer` stage |
+| Heavy CPU stages (`tile_grid`, `shard`, merge, vectorize) | `rts-cpu` | `rts-ops` has 8 GB of RAM |
 | Rating app | `rts-review` | Public `:80`, must stay up |
 
 If you find yourself about to `nohup` something on `ARCHITECTURE`, that is the signal it
@@ -197,7 +201,7 @@ belongs on `rts-ops`.
 
 | Host | Running | Notes |
 |---|---|---|
-| `rts-ops` (`e2-standard-2`) | ~$49/mo | Stop it whenever both loops are idle |
+| `rts-ops` (`e2-standard-2`) | ~$49/mo | **Keep it on.** It is the only controller for the GPU machines; stopped, nothing restarts a preempted training VM or stops a finished fleet ([gpu_operations.md](gpu_operations.md) §2). *(Was "stop it whenever both loops are idle", before 2026-11-19.)* |
 | `rts-review` (`e2-small`) | ~$12/mo | Leave up while the campaign is open |
 
 There is no expiring credit any more — `abruptthawmapping` bills a real Woodwell account.

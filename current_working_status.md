@@ -171,6 +171,9 @@ resume-after-preemption and per-run archiving in `run_gpu_pool.sh`, the per-year
 MIG (`create_inference_fleet.sh`), and the `infer` stage pointed at it. **No machine exists yet**:
 `rts-cpu` comes first (2019's `tile_grid` and `shard`), `rts-train` when the G4 stack starts, the
 2019 fleet once its GPU type is chosen. Six months of the full scope ≈ $13–22k.
+The scripts, the watcher, its tests and the runbook reached `main` on 2026-12-23 (merge of
+`compute-job-machines`); before that `main` held only the docs and the `infer` stage, so its
+links to `gpu_operations.md` were dead. §4.2 of the runbook follows the storage decision below.
 
 **Review campaign — `unsure` adjudication package built (2026-10-15).** **5,411 polygons, 16,916
 chips, 9.6 GB zip** at `E:\rts_adjudication\full\unsure_pkg_2026-10-15.zip` (outside the repo; the chips
