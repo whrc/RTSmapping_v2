@@ -285,6 +285,17 @@ def _read_pixels(bounds: tuple[float, float, float, float]):
     return rgb, nodata, read_ndvi_tile(bounds, _S2)
 
 
+def batched_map(ex, fn, items: list, batch: int = 64):
+    """`ex.map` in order, with at most `batch` results waiting to be consumed.
+
+    `Executor.map` submits everything at once and holds every finished result until it is
+    consumed; when the readers outrun the writer that is tens of MB per second
+    (the first 11,817-window run was killed for memory at 5,400 tiles).
+    """
+    for i in range(0, len(items), batch):
+        yield from ex.map(fn, items[i:i + batch], chunksize=4)
+
+
 REGISTRY = Path(__file__).resolve().parent.parent / "versions.yaml"
 
 
@@ -374,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     with ProcessPoolExecutor(args.workers, initializer=_init_reader,
                              initargs=(quad_csv, s2_csv, rewrite)) as ex:
         report = stage(tiles, census, categories, edits_from(adjusted), params,
-                       lambda bl: ex.map(_read_pixels, bl, chunksize=4), args.out, args.subset,
+                       lambda bl: batched_map(ex, _read_pixels, bl), args.out, args.subset,
                        args.kind, cfg["year"], set(pool["Tile_ID"]), regions, heldout, stats,
                        snapshot=snapshot, provenance={"git_sha": sha, "config": str(args.config)},
                        limit=args.limit)

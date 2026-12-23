@@ -104,6 +104,18 @@ def test_positive_labels_follow_categories_and_edits(plan, tmp_path):
     assert md.loc["1", "UIDs"] == "1"
 
 
+def test_pixels_are_read_in_bounded_batches():
+    class Ex:
+        sizes: list[int] = []
+
+        def map(self, fn, items, chunksize=1):
+            self.sizes.append(len(items))
+            return [fn(i) for i in items]
+
+    assert list(st.batched_map(Ex(), lambda i: i * 2, list(range(10)), batch=4)) == [i * 2 for i in range(10)]
+    assert Ex.sizes == [4, 4, 2]
+
+
 def test_ground_outside_the_reviewed_views_is_ignore(tmp_path):
     """A small polygon is judged on a 1.5 km view; the tile is 2.4 km. The rest was never seen."""
     census = census_of([(1, "rts", 0.5, px_box(1000, 1000, 20, 20))])
