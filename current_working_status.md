@@ -147,7 +147,8 @@ Next for positives: review tiles; then register `2025q3_south_pos_tile_<date>`, 
 (`--kind pos_tile`), look at the contact sheets, freeze — that subset goes into the next data id and holds *select*
 tiles only. **Rework is deferred** (the user, 2026-12-23: to be done afterwards). A *rework* verdict
 is only recorded for now; those tiles stay out of training, and nobody needs to act on the
-`rework_list.gpkg` that staging writes.
+`rework_list.gpkg` that staging writes. Decided 2026-12-26, not yet implemented: in a *select* tile
+every outline is label 1 whatever its census status — `data/mining.md` §5 (dated block).
 
 The training side of the subset resolver was read and run against the real registry: `D4.0` gives the
 two `main/` roots, plus the two `holdout/` roots with `data.holdout: true`; `train.py` and

@@ -101,6 +101,28 @@ was drawn — 1 and 255 as drawn, 0 everywhere else, no ring.
 A polygon whose census replicate disagrees is `rts` to the review page (it reads the latest
 coverage verdict) but 255 here, even inside a *select* tile. The difference only ever removes a 1.
 
+> **Decided 2026-12-26 — NOT YET IMPLEMENTED: in a *select* tile every outline is an RTS.**
+> Until it is built, the table above and `mine_stage.py` describe what staging does.
+>
+> *Why.* In the tile review app some outlines are yellow only because the census (the verdict app)
+> has not reviewed them yet, and it may never get to them. Today a yellow outline becomes 255 even in
+> a *select* tile. But *select* is given after looking at the whole tile: a tile that holds two RTS,
+> one green and one yellow, both outlined correctly, is selected. *Select* therefore means that
+> every label in the tile is already right, with or without a census review.
+>
+> *Rule*, to apply when the `pos_tile` dataset is built: in a tile judged *select*, every outline is
+> treated as green — an RTS, label 1 — whatever its census status: `unsure` or unreviewed (yellow),
+> `false` (grey), and outlines cut by the tile edge. It also covers the batches already submitted.
+> The review app and the submitted records stay as they are. The reviewer never selects a tile after
+> pressing *no* on one of its polygons; if the records hold such a tile, list it and ask the user.
+>
+> *Proposed by Claude — proposals, not decided:*
+> - keep the ignore ring around these outlines, as for a confirmed RTS;
+> - the census verdicts and the 2025 map do not change — only the training label does;
+> - leave out a negative tile that contains a grey outline of a *select* tile: it would label the
+>   same ground 0;
+> - show the user a few before/after examples before the real staging.
+
 **Ground the reviewer did not see** (`pos_poly` only). The per-polygon campaign showed a view
 centred on one polygon — the review app's wide crop, a square of max(1.5 km, 10 × the polygon's
 extent) (`review.crops.crop_bounds`) — not the tile, which is 2.4 km across. A background pixel of a
