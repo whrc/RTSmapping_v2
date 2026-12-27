@@ -7,10 +7,12 @@ Outputs: - RGB tiles in gs://{BUCKET}/{RGB_PREFIX} as 3-band GeoTIFFs
 Output CRS is 3857 from the original tiles
 
 Geohashing is used to create compact, reversible UIDs for each tile based on the centroid lat/lon. This allows for
-a more flexible addition of more data without UID mapping file.
+a more flexible addition of more data without UID mapping file. The imagery year, read from the quad filename, is
+appended: <geohash>_<year>.
 """
 
 import os
+import re
 import sys
 import rasterio
 from rasterio.windows import Window
@@ -112,6 +114,21 @@ if missing.any():
     print(f"  {missing.sum()} polygons assigned via nearest centroid")
 
 
+# Tile_ID = geohash of the centroid + "_" + imagery year; a bare id is 2024 imagery (versions.yaml
+# SCHEME). Same rule as data/mining.py; copied because this script runs standalone in Colab.
+
+def imagery_year(blob_path: str) -> int:
+    """Imagery year from the quad filename, e.g. global_quarterly_2024q3_mosaic_91-1573_quad.tif."""
+    m = re.search(r"_(\d{4})q\d_", blob_path.split("/")[-1])
+    if not m:
+        raise ValueError(f"no imagery year (_<year>q<quarter>_) in quad filename: {blob_path}")
+    return int(m.group(1))
+
+def tile_id_year(tile_id: str) -> int:
+    """Imagery year of an existing Tile_ID."""
+    return int(tile_id.partition("_")[2] or 2024)
+
+
 # Resume support ---------------------------
 
 metadata_blob_path = f"{METADATA_PREFIX}metadata.csv"
@@ -124,12 +141,13 @@ if metadata_blob.exists():
     metadata_blob.download_to_filename(existing_local)
     existing_df = pd.read_csv(existing_local, dtype={"Tile_ID": str})
 
-    # Each tile centroid is unique - use (lat, lon) rounded to 4dp as the
-    # duplicate key, matching the precision encoded in the UID.
+    # Duplicate key: centroid (6 dp) + imagery year. The same ground in another
+    # year is a different tile.
     done_centroids = set(
         zip(
             existing_df["centroid_lat"].round(6),
             existing_df["centroid_lon"].round(6),
+            existing_df["Tile_ID"].map(tile_id_year),
         )
     )
     print(f"Found existing metadata: {len(existing_df)} rows, {len(done_centroids)} centroids done")
@@ -192,7 +210,7 @@ print(f"Tasks: {len(tasks)} built, {no_grid_count} polygons had no covering grid
 
 tasks_sorted  = sorted(tasks, key=lambda t: t["blob_path"])
 grouped_tasks = [
-    {"blob_path": bp, "polygons": [t for t in group]}
+    {"blob_path": bp, "year": imagery_year(bp), "polygons": [t for t in group]}
     for bp, group in groupby(tasks_sorted, key=lambda t: t["blob_path"])
 ]
 
@@ -403,7 +421,7 @@ try:
                     skip_count += len(task_group["polygons"])
                 else:
                     for local_rgb, centroid_lat, centroid_lon in chip_results:
-                        centroid_key = (round(centroid_lat, 6), round(centroid_lon, 6))
+                        centroid_key = (round(centroid_lat, 6), round(centroid_lon, 6), task_group["year"])
 
                         if target_reached():
                             stop_processing = True
@@ -417,7 +435,7 @@ try:
                                 os.remove(local_rgb)
                             continue
 
-                        uid_str = make_tile_uid(centroid_key[0], centroid_key[1])
+                        uid_str = f"{make_tile_uid(centroid_key[0], centroid_key[1])}_{centroid_key[2]}"
 
                         # Upload to GCS
                         bucket.blob(f"{RGB_PREFIX}{uid_str}.tif").upload_from_filename(local_rgb)

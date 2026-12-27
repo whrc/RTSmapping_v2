@@ -1375,6 +1375,20 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 
 ---
 
+### [test_tile_creation.py](test_tile_creation.py)
+
+`scripts/positive_tile_creation.py` and `scripts/negative_tile_creation.py` (Colab), each run whole against a local folder standing in for the bucket, plus the centroid check of `scripts/validate_training_data.py`. GPU-free, network-free. Not covered: Colab sign-in, real GCS and `/vsigs/` reads, the process pool (threads stand in for it).
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_tile_id_and_files_carry_the_imagery_year` | Tile_ID and every uploaded file are `<geohash>_<year>`, the id `data/mining.py` gives the same tile; 2024 and 2022, both scripts | real — data.md §3.2 |
+| `test_the_same_ground_in_another_year_is_a_new_tile` | a 2022 run over ground already tiled in 2024 adds a second row with the same geohash | real — the old resume key skipped it |
+| `test_a_rerun_of_the_same_year_adds_nothing_and_a_bare_id_is_2024` | a 2024 run skips a tile that metadata holds under a bare id | real — resuming on D1.0-style metadata |
+| `test_a_quad_name_without_a_year_stops_before_anything_is_written` | a quad filename without `_<year>q<n>_` raises; nothing is uploaded | real — no silent bare id |
+| `test_validator_flags_a_repeated_centroid_only_within_one_year` | the same centroid passes across years and fails within one, a bare id counting as 2024 | real |
+
+---
+
 ### [test_mining.py](test_mining.py)
 
 `data/mining.py` — the shared rules that turn census verdicts into tiles (`data/mining.md`). Synthetic polygons on the z15 grid; GPU-free, network-free.
@@ -1562,6 +1576,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-27 — Imagery year in the Tile_IDs of the Colab tile scripts: new `test_tile_creation.py` (11). Green: 11 passed; against the scripts before the change 9 of the 11 fail (the two re-run tests pass on both).
 - 2026-12-23 — Per-tile positive review (`data/mining.md` §8.1): new `test_build_tile_review.py` (3); `+6` in `test_mine_stage.py` (select / rework / redrawn / lineage guard), `+10` in `test_review_store.py` and `+4` in `test_review_app.py` (tile unit), `+2` in `test_mine_select.py` (staged tile leaves the queue, restart), `+1` in `test_mining.py` (positive windows never overlap). The queue tests were rewritten: a queue row is now a tile, not a polygon. Written after the code, not before. Green: 245 passed across the 14 mining, review, claim, versions and config files (geopandas env without torch). The page JS is not run by pytest; it was driven in a browser against the app on fake data — keys, the imagery-gap refusal, a polygon change, submit. Not run: `build_tile_review.py` `main` (needs torch and the quads) and anything on the VM.
 - 2026-12-23 — `+1` in `test_mine_stage.py` (`batched_map`), after the first full negative run was killed for memory.
 - 2026-12-22 — Contact sheets: new `test_render_contact_sheets.py` (2), written with the script, not before it. Green: 2 passed.
