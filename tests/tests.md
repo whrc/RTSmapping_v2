@@ -170,6 +170,7 @@ Covers the bulk S2 export grid/domain geometry (doc §3); EE + GCS not exercised
 | `test_validate_rejects_unknown_key_and_lists_all_stray` | every stray top-level key is listed in the error | real |
 | `test_validate_schema_matches_base_recipe_keys` | canonical `base_v2_fast.yaml` validates cleanly; its keys ⊆ allow-list (schema stays in sync with the recipe) | real |
 | `test_no_new_configs_inherit_the_frozen_phase0c_schedule` | exactly 68 configs declare `base: phase0c_seed42.yaml` — a new one would inherit the FROZEN `start_epoch: 101` floor | real — guards the recurring stop-schedule regression |
+| `test_g4_rebaseline_configs_are_the_locked_recipe` (×3) | `aug_trivialaugment_deploy_g4_seed42/43/44` pass `validate_training_config` and equal `aug_trivialaugment_deploy` except the seed and the run name | real — the three runs are the G4 re-baseline and the control of the `cgm` pair |
 | `test_subset_roots_are_resolved_from_the_registry` | `data.subsets_dir` + `data.version` → every train-only subset's `main` root, plus `holdout` with `data.holdout: true`; both root lists equal | real — configs do not copy the subset list |
 | `test_a_config_without_subsets_dir_is_left_alone` | hand-listed roots are untouched; a one-subset id resolves to no extra roots | real |
 | `test_subset_roots_fail_loudly[...]` (3 cases) | hand-listed roots together with `subsets_dir`, an unknown data id, a legacy id without subsets → `ValueError` | real |
@@ -1583,6 +1584,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-27 — G4 re-baseline configs: `+3` in `test_config.py` (`test_g4_rebaseline_configs_are_the_locked_recipe`), written with the configs. Green: 24 passed in the file on the PC (`rts_dataset`).
 - 2026-12-27 — Scoring of the `cgm` test (`docs/cgm.md` §6): new `test_eval_cgm.py` (10), written with `scripts/eval_cgm.py` and before any run was scored. Green: 10 passed on the PC (`rts_dataset`).
 - 2026-12-23 — Per-tile positive review (`data/mining.md` §8.1): new `test_build_tile_review.py` (3); `+6` in `test_mine_stage.py` (select / rework / redrawn / lineage guard), `+10` in `test_review_store.py` and `+4` in `test_review_app.py` (tile unit), `+2` in `test_mine_select.py` (staged tile leaves the queue, restart), `+1` in `test_mining.py` (positive windows never overlap). The queue tests were rewritten: a queue row is now a tile, not a polygon. Written after the code, not before. Green: 245 passed across the 14 mining, review, claim, versions and config files (geopandas env without torch). The page JS is not run by pytest; it was driven in a browser against the app on fake data — keys, the imagery-gap refusal, a polygon change, submit. Not run: `build_tile_review.py` `main` (needs torch and the quads) and anything on the VM.
 - 2026-12-23 — `+1` in `test_mine_stage.py` (`batched_map`), after the first full negative run was killed for memory.

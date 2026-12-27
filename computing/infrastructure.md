@@ -104,13 +104,17 @@ Coldline instead, at an assumed ~5 GETs per tile, the imagery would cost ~$2.5k 
 
 **Training**, G4 Spot: an estimated $5–15 per locked-recipe run at D1.0's size (7.8–9.3 h per
 run on the 8×A100 node, at ~12 min/epoch on a 12-vCPU share), about double at 2× tiles. The
-first G4 benchmark replaces this estimate.
+G4 benchmark of 2026-12-27 (g4-standard-48, image `rts-train:v3`, D1.0, batch 32, bf16)
+measured only the first stage of the schedule, with the backbone frozen and one negative per
+positive: 31–35 s per epoch at 8 workers, 34–36 s at 40, and a `gpu_mem_peak_gb` of 11.8 out
+of 96 GB. The time and the cost of a full run come from the first full runs
+([gpu_operations.md](gpu_operations.md) §3.4) and replace the estimate.
 
 **Six months, all six interannual years plus ≤ 30 training runs: ≈ $13–22k** — $4.4k fixed,
 $8–16k inference, ≤ $1k training. The largest lever still open is the inference GPU, chosen at
 the 2019 launch.
 
-*Measured numbers to add here as they land:* G4 epoch time and $/run; the inference pilot's
+*Measured numbers to add here as they land:* G4 time and $ per full run; the inference pilot's
 tiles/s per GPU; `tile_grid`, `shard`, merge and vectorize wallclock and memory on `rts-cpu`.
 
 ## 3. Cost & quota — PDG era (history)

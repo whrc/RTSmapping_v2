@@ -172,16 +172,27 @@ so a preemption costs at most ~1 h. A resumed run logs into a second MLflow run;
 `run_summary.json`, which the ledger reads, covers the whole run. To pause, `--stop`, then
 start a new wave with the same configs later: finished ones are skipped.
 
+A wave that ends gives its Spot capacity back, and the next wave has to find capacity again.
+On 2026-12-27 the benchmark wave ended at 20:03 UTC, and the start of the next wave one
+minute later found none. When the configs of two waves are ready, put them in one queue.
+
 ### 3.4 First waves: benchmark, then re-baseline
 
-1. **Benchmark** — two epochs of `aug_trivialaugment_deploy` at `training.num_workers` 8 and
-   ~40 (two copies of the config with `max_epochs: 2`), on g4-standard-48. Record epoch time,
-   `gpu_mem_peak_gb` and $/run in [infrastructure.md](infrastructure.md) §3a. The faster worker
-   count goes into a new `configs/base_g4.yaml` (`base: base_v2_fast.yaml` plus that override),
-   because it is part of the G4 stack.
-2. **Re-baseline** — the locked recipe at seeds 42/43/44 on `base_g4.yaml`, one 4-GPU wave.
-   Pass: mean within G = 0.0112 of M1.0's 0.9218. This separates the stack change from the
-   coming data change; the new data's own baseline then runs on the same stack.
+1. **Benchmark** — done 2026-12-27: `bench_g4_w8` and `bench_g4_w40`, two epochs of
+   `aug_trivialaugment_deploy` at `training.num_workers` 8 and 40, on g4-standard-48. An epoch
+   took 31–35 s at 8 workers and 34–36 s at 40, and at 8 the GPU was already at 99 %. So the
+   G4 stack keeps the 8 workers of `base_v2_fast.yaml` and needs no base config of its own.
+   With 40 workers the run also needed 7 min from its last log line to its end in the
+   pool's log, against 1.5 min with 8.
+   The numbers are in [infrastructure.md](infrastructure.md) §3a. The two epochs are the first
+   stage of the schedule (backbone frozen, one negative per positive), so they do not give the
+   time or the cost of a full run. The re-baseline gives those.
+2. **Re-baseline** — the locked recipe at seeds 42/43/44:
+   `aug_trivialaugment_deploy_g4_seed42`, `_seed43`, `_seed44`. They are M1.0's configs under
+   new run names, because a run's name is its path in the archive and its row in the ledger,
+   and M1.0's runs keep theirs. Pass: mean within G = 0.0112 of M1.0's 0.9218. This separates
+   the stack change from the coming data change; the new data's own baseline then runs on the
+   same stack.
 
 ### 3.5 Harvest
 

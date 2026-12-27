@@ -186,9 +186,14 @@ gate can only lower a pixel's probability (σ(d)·σ(z) ≤ σ(d)); at init it l
 ## 6. How to test `cgm` on any data version — and the adoption criteria
 
 **Pair rule.** Every test is a pair: two runs identical in every key except `model.cgm` (same data
-version, recipe, seed). On D1.0 the control already exists: M1.0's `aug_trivialaugment_deploy`
-(`_seed43`, `_seed44`). On D4.0 or a later set, the control is that set's own baseline run, which that
-training needs anyway; the arm is its config plus the `model.cgm` block (`training/training.md` §3.4).
+version, recipe, seed), trained on the same stack. On D1.0 the recipe of the control is M1.0's
+`aug_trivialaugment_deploy` (`_seed43`, `_seed44`). M1.0's own runs were trained on the 8×A100 node,
+which is retired, and `cgm` trains on the G4 stack. So the control is trained again there, as
+`aug_trivialaugment_deploy_g4_seed42`, `_seed43` and `_seed44`: the same configs under new run names
+(added 2026-12-27, before any `cgm` run exists). These three runs are also the re-baseline of the G4
+stack (`computing/gpu_operations.md` §3.4). If they fail it, no `cgm` score is read. On D4.0 or a
+later set, the control is that set's own baseline run, which that training needs anyway; the arm is
+its config plus the `model.cgm` block (`training/training.md` §3.4).
 
 **Pre-registered criteria** (fixed before any `cgm` result is read):
 
@@ -286,9 +291,12 @@ to the user, who decides.
 
 ## 7. Pickup — launch order
 
-1. Train the pair. On D1.0: `computing/train_wave.sh --commit <sha> cgm_max_seed42 cgm_avg_seed42`
-   (control = existing `aug_trivialaugment_deploy`). On a new data version: copy its control config, add
-   the `model.cgm` block, name it `cgm_<pooling>_seed42`, and train it next to the control.
+1. Train the pair. On D1.0, in one wave: `computing/train_wave.sh --commit <sha> cgm_max_seed42
+   aug_trivialaugment_deploy_g4_seed42 aug_trivialaugment_deploy_g4_seed43
+   aug_trivialaugment_deploy_g4_seed44 cgm_avg_seed42` (the control is trained again on the same
+   stack, §6; a `cgm` run comes first, so that a fault in the `cgm` training path shows in the
+   first minutes of the wave). On a new data version: copy its control config, add the `model.cgm`
+   block, name it `cgm_<pooling>_seed42`, and train it next to the control.
 2. Check the run: `train_tile_loss` falls; `val_tile_loss` is finite; `val_realistic_pr_auc_geomean` is in
    the control's range. A gate that collapses shut shows up as PR-AUC near 0.
 3. Build the E2 polygons for that data version (Phase 0.3): `python scripts/eval_cgm.py polygons`, on
