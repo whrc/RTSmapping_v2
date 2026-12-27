@@ -82,6 +82,10 @@ in their features.
   region its own offset, which is a threshold per region.
 - **A polygon with no embedding is kept.** A filter never removes what it cannot judge. Such a polygon
   is left out of the fit and counts as kept in every score.
+- **A candidate is the free baseline in force plus the embedding.** The table shows the candidates on
+  F2. If F2 fails the equal-treatment check, F1 is the free baseline (§5) and the candidates are
+  F1 + TerriFi, F1 + AlphaEarth and F1 + Tessera. (Stated on 2026-12-27, before any embedding was
+  read. The first version of this doc did not say which base a candidate takes in that case.)
 
 The three candidates are the three embeddings of the idea note. Variants are reported next to them and
 are not candidates: the polygon mean alone, the ring mean alone, and the polygon mean minus the ring
@@ -118,8 +122,23 @@ and thresholds are set again in each replicate. Differences between two filters 
 replicate. The models are not refitted, so the intervals describe the evaluation sample and not the
 training.
 
-**Checks of the method itself**, in `tests/test_postfilter.py`: a planted feature gives AUROC 1,
-shuffled labels give AUROC near 0.5, and no training polygon lies within the buffer of a test polygon.
+**Checks of the method itself**, in `tests/test_eval_postfilter.py`: a planted feature gives AUROC 1,
+shuffled labels give AUROC near 0.5, no training polygon lies within the buffer of a test polygon, and
+on a synthetic census the equal-treatment check of §5 fails a filter that knows the region's name and
+does not fail one that judges the object.
+
+**How to run.** Settings are in `configs/postfilter.yaml`.
+
+```bash
+python scripts/eval_postfilter.py --verdicts review_verdicts.csv --attrs south_rts_attributes.parquet \
+    --regions domain/circumpolar_subregions.geojson --splits splits.yaml \
+    --embeddings alphaearth=emb_alphaearth.parquet terrifi=emb_terrifi.parquet --out-dir <dir>
+```
+
+Without `--embeddings` it scores the free filters and the control only. It writes `summary.md` (the
+tables of §9), `run_meta.json` (config, commit, every figure), `filter_groups.csv` (every filter by
+ecoregion, `max_prob` band, latitude band and region group), `lost_in_hard_regions.csv`,
+`oof_scores.parquet`, the `data_*.csv` tables of §8 and `folds.png`.
 
 ## 5. Decision rule
 
