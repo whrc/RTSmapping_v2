@@ -813,6 +813,15 @@ at thr 0.65); retain the D1.1 cleaner-label dataset + checkpoints for the next r
 (shipping M1.1 would need its own thr≈0.45 calibration first). The object-score win from the D1.1 data
 effort is finding N (the MMU metric fix), not the retrain. Artifacts: `/mnt/outputs/v1_1/`
 (runs, diagnostics, object_operating_point) + `/mnt/outputs/v1.0/staging/data_v1_1_audit/`.
+
+**P — Embedding post-filter, outside the model (TESTED 2026-12-27, NO EMBEDDING PASSES).** A logistic
+regression on public embeddings (AlphaEarth, Tessera, TerriFi), read at each reviewed polygon of the
+2025 map, against a free filter on the model's confidence and the polygon's shape. It trains no
+segmentation model, so it has no row in the run table. The rule was fixed before any fit: a gain in
+precision at 99% retention of the real RTS, and equal treatment of hard regions (`CLAUDE.md` Rule 6).
+Every embedding gains, and every one fails the equal-treatment check; the polygon-minus-ring variant of
+the 10 m embeddings fails by a few polygons. Nothing is adopted, and the use of the result is open.
+Spec, numbers and the table over all ecoregions: [embedding_postfilter.md](embedding_postfilter.md) §9.
 <!-- FINDINGS:END -->
 
 ---

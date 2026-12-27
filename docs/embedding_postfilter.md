@@ -6,8 +6,12 @@ and its coordinates.** The post-filter works outside the segmentation model. It 
 polygons, reads an embedding at each one, and scores it with a logistic regression trained on the
 review verdicts. It never sees PlanetScope imagery, and it changes nothing in M1.0.
 
-**Status (2026-12-27): THE FREE FILTERS AND THE CONTROL ARE SCORED (§9.1); NO EMBEDDING IS READ YET.**
-The decision rule in §5 was fixed before any filter was fitted. §8 holds what the data looks like.
+**Status (2026-12-27): ALL FILTERS ARE SCORED. NO EMBEDDING PASSES THE RULE (§9.2).** The decision
+rule in §5 was fixed before any filter was fitted. F1, the free filter that knows nothing about the
+place, is the baseline in force, and it is worth having (§9.1). The two 10 m embeddings raise the
+precision by 21 and 23 points over F1, but with one threshold they remove the real RTS of the hard
+regions far more often than the others, so they fail the equal-treatment check. The polygon-minus-ring
+variant fails it by a few polygons. §10 is not run. What to do with the result is open (end of §9.2).
 
 The post-filter is one of two ideas against false positives. The other is `cgm`, a tile existence gate
 inside the model ([cgm.md](cgm.md)). Each is tested alone first. If both help, §10 compares them
@@ -54,7 +58,9 @@ precision is 46.6%.
 
 **What the table does not cover.** The review queue ran by descending `max_prob`, so the table is the
 upper part of the inventory (`max_prob` from 0.41 to 1.0). Nothing here describes the 25,767 unreviewed
-polygons below it.
+polygons. Of these, 25,116 lie below the reviewed range. The other 651 lie inside it: 600 at `max_prob`
+0.488 to 0.496, where every polygon below and above has a verdict, and 51 at the lowest reviewed value,
+0.408. A review batch may still be open there; the verdict files do not say.
 
 ## 3. Filters
 
@@ -96,10 +102,25 @@ candidate's place.
 
 **Spatial blocks.** Polygons are grouped into cells of 50 km on the north-polar equal-area grid
 (`EQUAL_AREA` in `scripts/estimate_rts_area.py`). The cells are split into 5 folds with scikit-learn's
-`StratifiedGroupKFold` (seed 42), which keeps every cell whole and gives each fold a similar share of
-real RTS. Training polygons within 10 km of any test polygon are dropped. The script records the
-smallest train–test distance of every fold and draws the fold map. Each polygon is scored once, by the
-model that did not see its cell. All figures below use these out-of-fold scores.
+`StratifiedGroupKFold` (seed 42), which keeps every cell whole. Training polygons within 10 km of any
+test polygon are dropped. The script records the smallest train–test distance of every fold and draws
+the fold map. Each polygon is scored once, by the model that did not see its cell. All figures below
+use these out-of-fold scores.
+
+Details that this text left open, as the script has them (the independent check of §9.2 found them):
+
+- A cell is `floor(x / 50 km)`, `floor(y / 50 km)` of the polygon's centroid on the grid.
+- The folds are drawn over all polygons of the evaluation population, `unsure` included, with the
+  verdict as the class. With a seed, `StratifiedGroupKFold` shuffles the cells, and the balance is then
+  loose: the five folds hold 15.5% to 23.7% of the real RTS, where an even split is 20%.
+- The buffer is the distance between centroids on the grid, and a test polygon is any scored polygon
+  of the fold. A distance on this grid differs from the ground distance by up to 1.5% at 70°N and up
+  to 8% at 46°N.
+- The threshold is the highest one that keeps at least 99% of the real RTS. It removes 124 of the
+  12,416.
+- The model is `StandardScaler` and `LogisticRegression(C=1.0, max_iter=5000)` with no class weights.
+  The scores of the five fold models are pooled as they are.
+- Hard regions are counted on the evaluation population.
 
 Why blocks: neighbouring polygons share terrain, imagery and embedding pixels. A random split would let
 a filter recognise a test polygon by its neighbour in the training set.
@@ -116,6 +137,11 @@ evaluation population. All filters are read there, so they are compared at the s
 | AUROC over all polygons | the ranking as a whole, for the queue-ordering use |
 | AUROC over pairs from the same ecoregion | a filter that only knows the region gains nothing here |
 | The same at 99.5%, 98% and 95% retention | whether the result depends on the operating point |
+
+Added on 2026-12-27, after the first embeddings were scored, to show where a filter acts. These decide
+nothing: for each filter, the `false` polygons removed and the real RTS lost in the hard regions and in
+the others; the AUROC over pairs from the same hard region; the real RTS of hard regions kept at the
+other retentions; and three more retentions (99.9%, 99.8% and 99.7%).
 
 **Intervals.** A bootstrap over cells (2,000 replicates, seed 42): cells are drawn with replacement,
 and thresholds are set again in each replicate. Differences between two filters are taken inside one
@@ -190,7 +216,7 @@ protection.
 | Source | What it is | How it is read |
 |---|---|---|
 | AlphaEarth | Google Satellite Embedding V1, annual, 64 numbers per 10 m pixel (`SE_COLLECTION` in `data/extra_channels.py`) | Earth Engine `reduceRegions` with a mean reducer at 10 m, in interactive requests of a few hundred polygons. It uses no batch task, so the project's one batch slot stays free for the S2 exports. |
-| Tessera v1.1 | Cambridge TESSERA, annual, 128 numbers per 10 m pixel | the `geotessera` package. First a test on 200 random polygons: Tessera goes on only if at least 95% of them have data. It is read as one small window per polygon from the Zarr store of the complete global run (`v1.1-dclimate`). The tiles that can be downloaded are a test run and hold 1% of the polygons (§9.2). |
+| Tessera | Cambridge TESSERA, release `v1.1-dclimate`, annual, 128 numbers per 10 m pixel | the `geotessera` package. First a test on 200 random polygons: Tessera goes on only if at least 95% of them have data. It is read as one small window per polygon from the Zarr store of the complete global run. The tiles that can be downloaded are a test run and hold 1% of the polygons (§9.2). |
 | TerriFi | MVRL location encoder: the Earth divided into territories of about 3 km, each with a learned code of 1,580 numbers (768 from Sentinel-2, 768 from ground photos, 44 from climate) | the `terrifi` package on the PC, at the polygon centroid. No year. |
 
 - **One rule for both 10 m sources.** The value of a polygon is the mean over its pixels, and so is
@@ -221,9 +247,11 @@ python scripts/sample_polygon_embeddings.py --source alphaearth --ids review_ver
 3. **Should the filter use `cgm`'s tile score as a feature?** No. The tile score already acts through
    the model's probability, which F0 reads. Adding it would tie the filter to one model, and the filter
    is meant to work on any model's polygons.
-4. **Which scale fits the dominant false-positive type, about 3 km or 10 m?** The result answers it:
-   TerriFi against the two 10 m embeddings, and for those the polygon, ring and polygon-minus-ring
-   variants.
+4. **Which scale fits the dominant false-positive type, about 3 km or 10 m?** 10 m, at the object
+   (§9.2). Added to F1, which has 53.1% precision at 99% retention, the polygon mean of a 10 m
+   embedding gives 71.0% (AlphaEarth) and 73.4% (Tessera), the ring mean 62.6% and 62.5%, and TerriFi
+   57.0%. TerriFi gains only in the hard regions, as the coordinates do, so the code of a place adds
+   nothing that holds under one standard.
 
 Already known and not the same question: AlphaEarth was tested as extra input channels of the
 segmentation model and added nothing on top of NDVI (ledger family D, SE_PCA and SE_PROTO). That test
@@ -362,14 +390,327 @@ Further figures, which decide nothing:
 **A candidate now has to reach 56.1% precision** at 99% retention (F1 plus 3 points) without failing
 the check.
 
-### 9.2 The embeddings
+### 9.2 The embeddings (2026-12-27)
 
-Not run yet.
+Run at commit `b1ba916`, with all three sources. Outputs: `E:\rts_postfilter\eval\all\` on the PC. A
+copy, with the embedding tables and the inputs, is at `gs://rts-arctic-us/runs/postfilter/2026-12-27/`.
+As in §9.1, every figure is at the threshold that keeps 99% of the real RTS, so every filter loses 124
+of the 12,416. Intervals are 95%, from 2,000 cell-bootstrap replicates.
+
+**No embedding passes the rule.** Each of the three candidates passes the gain rule and fails the
+equal-treatment check. The two 10 m embeddings raise the precision by a large amount, in the hard
+regions and in the others. But with one threshold they remove a real RTS of a hard region far more
+often than a real RTS elsewhere, and F1 does not.
+
+**What could be read.**
+
+| Source | Year | Read as | Polygons with data |
+|---|---|---|---:|
+| AlphaEarth | 2025 | mean over the polygon and mean over its ring, 64 numbers each | 34,400 of 34,400 |
+| Tessera | 2025 | the same, 128 numbers each | 34,375 of 34,400 |
+| TerriFi | none | value at the centroid, 1,580 numbers | 34,400 of 34,400 |
+
+- **Tessera.** The tiles that `geotessera` downloads by default are a test run, and they hold 355 of
+  the 34,400 polygons (1.0%). The complete global run is the Zarr store `v1.1-dclimate`, which the
+  script reads as one small window per polygon. In the test of §6, 200 of 200 random polygons had data
+  for 2025. The full read took 91 minutes, so the limits of §6 were not reached.
+- **The 25 polygons with no Tessera value** are 23 of the 35 polygons within 0.75° of the 180°
+  meridian in Chukotka, and 2 on the coast of south-west Alaska. By latitude that is 2 of 1,407
+  polygons at 45–60°N, 1 of 3,339 at 60–65°N, 22 of 7,669 at 65–70°N and none north of 70°N. Their
+  verdicts are 21 `false`, 1 `rts` and 3 `unsure`. Whether the store has a gap at the meridian or the
+  reader fails there was not checked.
+- **TerriFi.** The weights are `terrifi-v1.safetensors` of the Hugging Face repository `MVRL/Terrifi`,
+  revision `440295985ed309f40a66251c51fb6b486bd28fa1`. The script takes the newest revision and does
+  not pin this one.
+- **A polygon with no embedding is not judged,** so the filter keeps it (§3). The last column of the
+  next table counts these polygons among those with a firm verdict.
+- **Each table was made twice.** AlphaEarth and Tessera were assembled again from their parts, TerriFi
+  was computed again, and 200 polygons were read again from the Tessera store. The files and the
+  values were identical. The sha256 of each table is in `SHA256SUMS.txt` of the copy.
+
+**The candidates and their variants.** In the names, `[p]` is the polygon mean alone, `[r]` the ring
+mean alone, and `[p-r]` the polygon mean minus the ring mean.
+
+| Filter | Role | Precision | Gain over F1, points | `false` removed | Hard regions: real RTS kept | Difference to F1, points | AUROC | AUROC within region | Not judged |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| F1 | free baseline | 53.1% |  | 3,410 (23.9%) | 137 of 140 |  | 0.914 | 0.915 | 0 |
+| **F1 + AlphaEarth** | candidate | 73.9% | +20.8 [+17.9, +23.1] | 9,916 (69.6%) | 104 of 140 | −23.6 [−33.6, −15.6], fails | 0.982 | 0.981 | 0 |
+| F1 + AlphaEarth [p] | variant | 71.0% | +17.9 [+14.7, +20.1] | 9,235 (64.8%) | 99 of 140 | −27.1 [−36.3, −18.5], fails | 0.977 | 0.974 | 0 |
+| F1 + AlphaEarth [r] | variant | 62.6% | +9.4 [+7.9, +11.1] | 6,902 (48.4%) | 104 of 140 | −23.6 [−32.0, −15.5], fails | 0.960 | 0.951 | 0 |
+| F1 + AlphaEarth [p-r] | variant | 65.4% | +12.3 [+10.1, +14.4] | 7,765 (54.5%) | 129 of 140 | −5.7 [−10.0, −1.3], fails | 0.968 | 0.972 | 0 |
+| AlphaEarth only | embedding only | 64.9% | +11.8 [+7.9, +15.0] | 7,614 (53.4%) | 99 of 140 | −27.1 [−38.7, −17.4], fails | 0.958 | 0.953 | 0 |
+| **F1 + Tessera** | candidate | 76.1% | +22.9 [+20.2, +25.6] | 10,388 (72.9%) | 118 of 140 | −13.6 [−21.8, −7.3], fails | 0.983 | 0.983 | 22 |
+| F1 + Tessera [p] | variant | 73.4% | +20.3 [+17.2, +22.8] | 9,797 (68.7%) | 116 of 140 | −15.0 [−23.1, −7.8], fails | 0.981 | 0.981 | 22 |
+| F1 + Tessera [r] | variant | 62.5% | +9.3 [+7.8, +12.3] | 6,867 (48.2%) | 125 of 140 | −8.6 [−14.7, −2.4], fails | 0.962 | 0.952 | 21 |
+| F1 + Tessera [p-r] | variant | 70.3% | +17.2 [+13.7, +19.5] | 9,062 (63.6%) | 127 of 140 | −7.1 [−13.1, −2.4], fails | 0.977 | 0.979 | 22 |
+| Tessera only | embedding only | 66.8% | +13.7 [+9.1, +17.2] | 8,147 (57.2%) | 113 of 140 | −17.1 [−27.5, −9.5], fails | 0.965 | 0.960 | 22 |
+| **F1 + TerriFi** | candidate | 57.0% | +3.9 [+2.5, +6.5] | 4,975 (34.9%) | 107 of 140 | −21.4 [−31.5, −13.0], fails | 0.940 | 0.925 | 0 |
+| TerriFi only | embedding only | 52.0% | −1.1 [−2.9, +0.9] | 2,911 (20.4%) | 103 of 140 | −24.3 [−36.1, −13.8], fails | 0.845 | 0.757 | 0 |
+
+**What the rule says.**
+
+1. **AlphaEarth does not pass.** With polygon and ring together it gains 20.8 points and keeps 104 of
+   the 140 real RTS of the hard regions, where F1 keeps 137. That fails the check, so the fallback of
+   §5 applies and the polygon-minus-ring variant is read in its place. The variant gains 12.3 points
+   [+10.1, +14.4], which passes the gain rule. It keeps 129 of 140, a difference to F1 of −5.7 points
+   [−10.0, −1.3]. The whole interval lies below 0, so the variant fails the check too.
+2. **Tessera does not pass.** With polygon and ring together it gains 22.9 points and keeps 118 of the
+   140. That fails the check, so the variant is read. The variant gains 17.2 points [+13.7, +19.5]
+   and keeps 127 of 140, a difference of −7.1 points [−13.1, −2.4]. It fails the check too.
+3. **TerriFi does not pass.** It gains 3.9 points [+2.5, +6.5], which passes the gain rule. It keeps
+   107 of 140, a difference of −21.4 points [−31.5, −13.0].
+4. **There is no best embedding,** so §10 is not run.
+
+**Where the gain comes from, and who pays for it.**
+
+| Filter | Hard regions: `false` removed (of 4,790) | Hard regions: real RTS lost (of 140) | Other regions: `false` removed (of 9,465) | Other regions: real RTS lost (of 12,276) | AUROC within region, hard regions only |
+|---|---:|---:|---:|---:|---:|
+| F1 | 1,349 | 3 | 2,061 | 121 | 0.848 |
+| F1 + AlphaEarth | 4,072 | 36 | 5,844 | 88 | 0.897 |
+| F1 + AlphaEarth [p] | 3,987 | 41 | 5,248 | 83 | 0.867 |
+| F1 + AlphaEarth [r] | 3,644 | 36 | 3,258 | 88 | 0.861 |
+| F1 + AlphaEarth [p-r] | 2,810 | 11 | 4,955 | 113 | 0.892 |
+| AlphaEarth only | 3,752 | 41 | 3,862 | 83 | 0.822 |
+| F1 + Tessera | 3,971 | 22 | 6,417 | 102 | 0.912 |
+| F1 + Tessera [p] | 3,779 | 24 | 6,018 | 100 | 0.902 |
+| F1 + Tessera [r] | 3,238 | 15 | 3,629 | 109 | 0.884 |
+| F1 + Tessera [p-r] | 3,140 | 13 | 5,922 | 111 | 0.902 |
+| Tessera only | 3,280 | 27 | 4,867 | 97 | 0.842 |
+| F1 + TerriFi | 3,025 | 33 | 1,950 | 91 | 0.760 |
+| TerriFi only | 2,318 | 37 | 593 | 87 | 0.644 |
+
+1. **A 10 m embedding helps in every kind of region.** Outside the hard regions, F1 + AlphaEarth
+   removes 5,844 `false` polygons and F1 + Tessera 6,417, where F1 removes 2,061. Both lose fewer real
+   RTS there than F1 (88 and 102 against 121). F2 and the control were different (§9.1): they gained
+   nothing outside the hard regions.
+2. **Its cost falls on the hard regions.** With one threshold, F1 + AlphaEarth removes 36 of the 140
+   real RTS of the hard regions (26%) and 88 of the 12,276 others (0.7%). F1 + Tessera removes 22 of
+   the 140 (16%) and 102 of the others (0.8%). F1 removes 3 of the 140 (2%) and 121 of the others
+   (1.0%).
+3. **The filter does not rank the polygons of a hard region worse. It scores them lower.** Inside a
+   hard region, both 10 m embeddings rank real above false better than F1 does: the AUROC over pairs
+   from the same hard region is 0.897 with AlphaEarth and 0.912 with Tessera, against 0.848. But
+   they place the real RTS of a hard region lower among all real RTS than F1 does. The threshold
+   removes the lowest 1% of all real RTS, so it reaches them first. The next table shows where they
+   sit.
+4. **TerriFi acts as the coordinates do.** Outside the hard regions, F1 + TerriFi removes 1,950
+   `false` polygons, which is fewer than F1 alone. All of its gain is taken from the hard regions, and
+   it costs 33 of their 140 real RTS. Inside a hard region it ranks worse than F1 (0.760, and 0.644
+   for TerriFi alone).
+
+Where the polygons of the hard regions sit on each filter's scale. A value of 50% is the middle of
+all real RTS, or of all `false` polygons. This table was computed after the result was seen.
+
+| Filter | Real RTS of hard regions: median rank among all real RTS | `false` polygons of hard regions: median rank among all `false` polygons |
+|---|---:|---:|
+| F1 | 22% | 44% |
+| F2 | 9% | 27% |
+| control | 4% | 20% |
+| F1 + AlphaEarth | 7% | 28% |
+| F1 + AlphaEarth [p] | 7% | 26% |
+| F1 + AlphaEarth [r] | 6% | 22% |
+| F1 + AlphaEarth [p-r] | 20% | 46% |
+| F1 + Tessera | 7% | 40% |
+| F1 + Tessera [p] | 7% | 41% |
+| F1 + Tessera [r] | 7% | 31% |
+| F1 + Tessera [p-r] | 11% | 49% |
+| F1 + TerriFi | 7% | 24% |
+
+With F1, the real RTS of the hard regions sit at the 22nd percentile of all real RTS. With either
+10 m embedding they sit at the 7th. Two things lower them:
+
+- **The land around the polygon.** The ring lies outside the object. A filter with the ring mean
+  alone still loses 36 (AlphaEarth) and 15 (Tessera) of the 140. With AlphaEarth the `false` polygons
+  of the hard regions move down the scale as well, from the 44th percentile to the 28th, as they do
+  with the coordinates and with the region's name. So the whole region gets a lower score, and one
+  threshold on such a scale works as a threshold per region, although nobody gave the model the
+  region. With Tessera this shift is small (40th).
+- **The object.** With the ring subtracted, the loss falls to 11 and 13 of the 140. It stays above
+  the 3 of F1.
+
+This test cannot say why. The model may have learned that RTS are rare in such a landscape. Or an RTS
+there may look different from the RTS of the two ecoregions that hold 73% of all real RTS (Canadian
+Middle Arctic Tundra and Taimyr-Central Siberian tundra). Both lead to the same result: the hard
+regions keep their real RTS less well than under a method that cannot know the place. That is the
+test of *One standard for every region*.
+
+**The polygon-minus-ring variant keeps most of the gain and less of the cost.** It holds only how the
+object differs from the land around it. It removes 7,765 `false` polygons with AlphaEarth and 9,062
+with Tessera, against 3,410 for F1. It loses 11 and 13 of the 140 real RTS of the hard regions,
+against 3. That is the fail of the rule.
+
+**How firm each answer is.**
+
+- *The three candidates as §3 defines them: firm.* The interval of the difference ends far below 0:
+  at −15.6 for F1 + AlphaEarth, −7.3 for F1 + Tessera and −13.0 for F1 + TerriFi. The line at 80%
+  gives the same answer (−10.0 [−13.7, −6.5], −7.5 [−12.1, −3.8] and −8.2 [−12.0, −4.5]).
+- *The polygon-minus-ring variants: a fail by a few polygons.* One real RTS of a hard region is 0.7
+  points. For AlphaEarth the interval ends at −1.3 points, and with the line at 80% it is −2.9
+  [−5.3, −0.8]. In the independent run below it ends at −0.7. Over nine ways to draw the folds it
+  ends between −1.3 and 0.0, and in one of the nine it reaches 0, where the check does not fail. For
+  Tessera the interval ends at −2.4, in this run and in the independent one, and with the line at 80%
+  it is −4.4 [−7.1, −2.0]. The nine fold splits were not run for Tessera. The rule was fixed
+  before the result, so the answer stays "does not pass". It is not a settled answer about the
+  variant, because 140 polygons are a small set and a few more of them kept would have changed it.
+  More verdicts in the hard regions would settle it.
+
+**Checks of the result.**
+
+1. *An independent run.* A second agent wrote its own evaluation from the text of §2–§5, without
+   `eval_postfilter.py` and without these results. Its population is identical. Its figures are 52.9%
+   and 137 of 140 for F1, 73.2% and 102 of 140 for F1 + AlphaEarth, and 65.0% and 130 of 140 for
+   F1 + AlphaEarth [p-r]. Of the real RTS lost in hard regions, the two runs share all 3 for F1, 34
+   for F1 + AlphaEarth (36 here, 38 there) and 10 for the variant (11 here, 10 there). The two runs
+   differ in how the folds are drawn, which this doc did not fix in detail (§4 now does).
+   That run was made before Tessera was read. Its functions were then given the Tessera table by a
+   short driver. They give 76.0% and 119 of 140 for F1 + Tessera, and 70.1% and 127 of 140 for
+   F1 + Tessera [p-r]. Of the real RTS lost in hard regions, the two runs share 20 for F1 + Tessera
+   (22 here, 21 there) and all 13 for the variant.
+2. *A shuffled embedding.* The rows of the AlphaEarth table were permuted among the polygons. Over
+   five permutations, F1 with the shuffled embedding gives 52.5% to 53.2% precision and keeps 136 or
+   137 of 140, which is the level of F1 alone. So the gain comes from the embedding at the polygon's
+   own place, and not from a fault in the pipeline.
+3. *Leave one ecoregion out,* with no buffer: each ecoregion is scored by a model that saw none of
+   it. F1 gives 52.3% and keeps 137 of 140. F1 + AlphaEarth gives 65.7% and keeps 112, and its
+   variant 59.7% and 133. F1 + Tessera gives 70.7% and keeps 125, and its variant 63.7% and 131. So a
+   part of the gain needs polygons of the same region in the training set (73.2% falls to 65.7%, and
+   76.0% to 70.7%). The loss in the hard regions stays when the region was never seen, so the model
+   does not remember a place. It reads the kind of land.
+4. *Other fold splits,* with AlphaEarth. Over the nine splits, F1 gives 52.8% to 53.0% and keeps 136
+   or 137. F1 + AlphaEarth gives 73.2% to 74.2% and keeps 101 to 105. The variant gives 65.0% to
+   65.8% and keeps 129 to 131.
+
+The script and the outputs of the independent run, and the driver for Tessera, are in `independent/`
+of the copy. The independent run checks the evaluation. It reads the same embedding tables, so it
+does not check the sampling.
+
+**Further figures, which decide nothing.**
+
+- *Which part of a 10 m embedding carries the gain.* The polygon mean alone gives 71.0% (AlphaEarth)
+  and 73.4% (Tessera). The ring mean alone gives 62.6% and 62.5%. TerriFi, the code of a place of
+  about 3 km, gives 57.0%. This answers question 4 of §7.
+- *The embedding with no model output,* so with no confidence and no shape: AlphaEarth 64.9%, Tessera
+  66.8%, TerriFi 52.0%. F1 has 53.1%. All three fail the check.
+- *Counting every kept `unsure` polygon as not RTS:* F1 42.2%, F1 + AlphaEarth 55.7%, F1 + Tessera
+  57.0%, the two [p-r] variants 50.2% and 53.4%, F1 + TerriFi 44.7%.
+- *By area,* F1, the candidates and the [p-r] variants each keep 99.1% to 99.2% of the real RTS area.
+- *Gradient boosting* on the same features gives 54.7% for F1, 73.2% for F1 + AlphaEarth [p-r], 76.2%
+  for F1 + Tessera [p-r] and 62.4% for F1 + TerriFi. So a non-linear model gains more. It keeps
+  97.9%, 87.1%, 90.0% and 83.6% of the real RTS of the hard regions, so the embeddings stay below F1
+  there.
+- *Other retentions.* Precision, and in brackets the real RTS of the hard regions kept, of 140:
+
+| Filter | 99.9% | 99.8% | 99.7% | 99.5% | 98% | 95% |
+|---|---:|---:|---:|---:|---:|---:|
+| F1 | 47.9% (138) | 48.8% (137) | 49.3% (137) | 50.6% (137) | 56.8% (134) | 65.0% (121) |
+| F1 + AlphaEarth | 54.1% (132) | 58.2% (126) | 61.9% (120) | 66.0% (112) | 81.9% (93) | 90.4% (81) |
+| F1 + AlphaEarth [p-r] | 51.9% (138) | 54.7% (135) | 56.7% (134) | 60.0% (132) | 71.6% (122) | 82.1% (107) |
+| F1 + Tessera | 56.1% (134) | 59.7% (133) | 62.5% (130) | 68.2% (125) | 83.8% (101) | 91.5% (78) |
+| F1 + Tessera [p-r] | 52.6% (138) | 56.2% (136) | 59.1% (136) | 62.7% (133) | 78.6% (120) | 88.4% (89) |
+| F1 + TerriFi | 48.6% (132) | 50.4% (128) | 51.7% (125) | 53.6% (118) | 63.0% (94) | 73.0% (74) |
+
+**Computed after the result was seen.** These figures describe the result. No decision should rest on
+them alone.
+
+- *The rank table above.*
+- *A threshold that protects the hard regions.* For each filter, take the highest threshold that
+  still keeps 137 of the 140, as F1 does at 99% retention. F1 then removes 3,463 `false` polygons and
+  133 real RTS. F1 + AlphaEarth removes 2,183 and 4, F1 + AlphaEarth [p-r] 3,515 and 19, F1 + Tessera
+  3,653 and 8, F1 + Tessera [p-r] 4,204 and 20, and F1 + TerriFi 229 and 3. So when the hard regions
+  are treated as F1 treats them, a 10 m embedding removes 2,183 to 4,204 `false` polygons, where F1
+  removes 3,463, and it loses 4 to 20 real RTS, where F1 loses 133. Most of the gain in precision is
+  then given up, and what stays is a much smaller loss of real RTS. Each of these thresholds rests on
+  the scores of three or four polygons, so the figures are rough.
+- *Chukchi Peninsula tundra* is one verdict away from the 90% line (287 `false` of 319 firm).
+  Of its 32 real RTS, F1 loses none and the candidates and [p-r] variants lose 2 to 5. Counted as
+  hard, it would leave the differences to F1 about as they are. The intervals were not computed
+  again.
+- *Where the 124 lost real RTS lie.* F1 loses 65 of its 124 in the two ecoregions that hold 73% of
+  the real RTS. F1 + AlphaEarth loses 25 there, F1 + Tessera 38, the [p-r] variants 48 and 49, and
+  F1 + TerriFi 37. An embedding moves the loss from the regions with many RTS to the regions with
+  few.
+
+**Every ecoregion,** with the same columns for each: the `false` polygons that a filter removes and
+the real RTS that it loses. The `rts_id` of every real RTS lost in a hard region is in
+`lost_in_hard_regions.csv` of the run.
+
+| Ecoregion | Hard | `rts` | `false` | F1 | F1 + AlphaEarth | F1 + AlphaEarth [p-r] | F1 + Tessera | F1 + Tessera [p-r] | F1 + TerriFi |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Taimyr-Central Siberian tundra |  | 3,613 | 3,553 | 488, 21 | 2,428, 14 | 2,043, 15 | 2,916, 32 | 2,687, 29 | 531, 29 |
+| Canadian Middle Arctic Tundra |  | 5,394 | 1,779 | 478, 44 | 754, 11 | 814, 33 | 747, 6 | 819, 20 | 281, 8 |
+| Kalaallit Nunaat Arctic steppe | yes | 18 | 1,659 | 412, 1 | 1,509, 6 | 802, 1 | 1,457, 4 | 978, 1 | 1,177, 9 |
+| Canadian High Arctic tundra |  | 157 | 979 | 225, 2 | 559, 7 | 426, 4 | 652, 9 | 476, 6 | 252, 3 |
+| East Siberian taiga | yes | 55 | 599 | 210, 0 | 512, 7 | 436, 4 | 463, 4 | 416, 2 | 363, 8 |
+| Canadian Low Arctic tundra |  | 857 | 561 | 157, 15 | 369, 7 | 271, 5 | 383, 10 | 324, 4 | 153, 9 |
+| Northeast Siberian taiga |  | 85 | 448 | 126, 3 | 333, 3 | 232, 1 | 310, 5 | 278, 3 | 148, 3 |
+| Pacific Coastal Mountain icefields and tundra | yes | 5 | 298 | 80, 0 | 280, 4 | 194, 0 | 215, 1 | 190, 0 | 242, 4 |
+| Chukchi Peninsula tundra |  | 32 | 287 | 75, 0 | 238, 3 | 201, 2 | 238, 2 | 232, 2 | 105, 5 |
+| Cherskii-Kolyma mountain tundra | yes | 15 | 263 | 49, 0 | 181, 4 | 143, 1 | 203, 4 | 183, 3 | 77, 0 |
+| Ogilvie-MacKenzie alpine tundra |  | 959 | 258 | 73, 11 | 100, 11 | 115, 16 | 95, 4 | 106, 8 | 12, 2 |
+| Brooks-British Range tundra |  | 262 | 252 | 49, 4 | 190, 6 | 183, 8 | 191, 5 | 212, 8 | 60, 1 |
+| Davis Highlands tundra | yes | 3 | 246 | 61, 0 | 220, 2 | 165, 0 | 226, 1 | 180, 0 | 169, 2 |
+| Interior Alaska-Yukon lowland taiga | yes | 5 | 232 | 53, 0 | 168, 0 | 105, 0 | 187, 0 | 139, 0 | 125, 0 |
+| Yamal-Gydan tundra |  | 221 | 204 | 58, 6 | 120, 1 | 86, 1 | 131, 5 | 115, 5 | 36, 5 |
+| Scandinavian and Russian taiga | yes | 1 | 201 | 45, 0 | 185, 0 | 152, 0 | 173, 0 | 147, 0 | 170, 0 |
+| Russian Bering tundra | yes | 12 | 200 | 62, 0 | 144, 1 | 132, 1 | 149, 0 | 153, 0 | 72, 2 |
+| Scandinavian Montane Birch forest and grasslands | yes | 5 | 178 | 71, 0 | 149, 3 | 121, 0 | 144, 2 | 128, 2 | 133, 3 |
+| Russian Arctic desert |  | 275 | 173 | 45, 7 | 71, 5 | 59, 9 | 82, 3 | 67, 3 | 34, 8 |
+| Northeast Siberian coastal tundra |  | 55 | 157 | 32, 0 | 93, 1 | 72, 0 | 104, 1 | 82, 0 | 39, 1 |
+| Iceland boreal birch forests and alpine tundra | yes | 7 | 141 | 32, 1 | 104, 4 | 67, 1 | 109, 2 | 66, 1 | 97, 3 |
+| Mid-Canada Boreal Plains forests | yes | 3 | 140 | 55, 0 | 134, 2 | 119, 2 | 131, 2 | 114, 1 | 89, 1 |
+| Arctic foothills tundra |  | 78 | 134 | 22, 2 | 88, 2 | 70, 1 | 85, 4 | 87, 5 | 32, 5 |
+| Novosibirsk Islands Arctic desert | yes | 3 | 132 | 46, 0 | 50, 0 | 40, 0 | 79, 0 | 62, 1 | 42, 0 |
+| Northwest Territories taiga |  | 149 | 129 | 36, 1 | 75, 1 | 43, 4 | 84, 1 | 66, 4 | 21, 1 |
+| Midwest Canadian Shield forests | yes | 2 | 112 | 48, 1 | 99, 2 | 79, 1 | 105, 2 | 87, 2 | 71, 1 |
+| Alaska-St. Elias Range tundra |  | 19 | 97 | 33, 1 | 77, 0 | 68, 1 | 68, 3 | 72, 3 | 41, 1 |
+| Interior Yukon-Alaska alpine tundra | yes | 4 | 84 | 20, 0 | 59, 0 | 51, 0 | 55, 0 | 55, 0 | 30, 0 |
+| outside every ecoregion |  | 21 | 75 | 24, 0 | 63, 0 | 46, 0 | 56, 0 | 52, 0 | 40, 1 |
+| Muskwa-Slave Lake taiga |  | 27 | 68 | 26, 0 | 49, 0 | 40, 0 | 46, 0 | 36, 0 | 25, 2 |
+| Watson Highlands taiga |  | 32 | 61 | 14, 0 | 39, 5 | 27, 4 | 36, 2 | 34, 2 | 16, 0 |
+| Northern Cordillera forests |  | 6 | 53 | 19, 1 | 44, 4 | 34, 2 | 37, 0 | 36, 1 | 23, 0 |
+| Sakhalin Island taiga | yes | 0 | 52 | 26, 0 | 51, 0 | 50, 0 | 49, 0 | 48, 0 | 30, 0 |
+| Southern Hudson Bay taiga | yes | 0 | 52 | 15, 0 | 52, 0 | 46, 0 | 50, 0 | 46, 0 | 36, 0 |
+| Central Canadian Shield forests | yes | 1 | 49 | 18, 0 | 49, 1 | 34, 0 | 48, 0 | 44, 0 | 24, 0 |
+| Okhotsk-Manchurian taiga |  | 6 | 45 | 29, 0 | 33, 1 | 37, 1 | 39, 4 | 36, 3 | 36, 4 |
+| Eastern Canadian Shield taiga | yes | 1 | 45 | 14, 0 | 43, 0 | 28, 0 | 41, 0 | 39, 0 | 24, 0 |
+| Beringia lowland tundra |  | 11 | 37 | 7, 0 | 33, 0 | 11, 0 | 31, 0 | 27, 0 | 9, 0 |
+| Eastern Canadian forests | yes | 0 | 34 | 13, 0 | 34, 0 | 10, 0 | 33, 0 | 24, 0 | 12, 0 |
+| Kamchatka tundra |  | 7 | 31 | 15, 3 | 22, 4 | 25, 4 | 25, 2 | 24, 2 | 12, 1 |
+| Kola Peninsula tundra | yes | 0 | 31 | 5, 0 | 17, 0 | 11, 0 | 20, 0 | 14, 0 | 20, 0 |
+| Alaska Peninsula montane taiga | yes | 0 | 21 | 7, 0 | 18, 0 | 15, 0 | 17, 0 | 16, 0 | 13, 0 |
+| Arctic coastal tundra | yes | 0 | 21 | 7, 0 | 14, 0 | 10, 0 | 17, 0 | 11, 0 | 9, 0 |
+| Beringia upland tundra |  | 1 | 18 | 3, 0 | 11, 0 | 6, 0 | 12, 0 | 13, 0 | 5, 0 |
+| Kamchatka-Kurile meadows and sparse forests |  | 4 | 15 | 10, 0 | 12, 0 | 12, 1 | 12, 2 | 10, 1 | 9, 1 |
+| Wrangel Island Arctic desert |  | 0 | 13 | 3, 0 | 9, 0 | 5, 0 | 5, 0 | 4, 0 | 5, 0 |
+| Urals montane forest and taiga |  | 0 | 8 | 3, 0 | 8, 0 | 8, 0 | 8, 0 | 7, 0 | 8, 0 |
+| Trans-Baikal conifer forests |  | 0 | 7 | 2, 0 | 7, 0 | 5, 0 | 5, 0 | 5, 0 | 5, 0 |
+| Copper Plateau taiga |  | 4 | 6 | 3, 0 | 2, 1 | 2, 0 | 3, 1 | 2, 1 | 3, 1 |
+| Ahklun and Kilbuck Upland Tundra |  | 1 | 6 | 2, 0 | 6, 1 | 5, 1 | 5, 1 | 5, 1 | 2, 0 |
+| Trans-Baikal Bald Mountain tundra |  | 0 | 6 | 3, 0 | 6, 0 | 6, 0 | 6, 0 | 5, 0 | 4, 0 |
+| Kamchatka taiga |  | 0 | 3 | 1, 0 | 3, 0 | 3, 0 | 3, 0 | 2, 0 | 3, 0 |
+| Aleutian Islands tundra |  | 0 | 1 | 0, 0 | 1, 0 | 0, 0 | 1, 0 | 0, 0 | 0, 0 |
+| Torngat Mountain tundra |  | 0 | 1 | 0, 0 | 1, 0 | 0, 0 | 1, 0 | 1, 0 | 0, 0 |
+| **All** | | 12,416 | 14,255 | 3,410, 124 | 9,916, 124 | 7,765, 124 | 10,388, 124 | 9,062, 124 | 4,975, 124 |
+
+**What is open.** The rule gives no embedding a pass, so nothing is adopted here. What follows is the
+user's decision (§1):
+
+- whether F1, which is free and keeps the hard regions' real RTS, removes polygons before the review
+  of another year, or only orders the queue;
+- whether a 10 m embedding orders the review queue. That removes nothing only if the whole queue is
+  still reviewed;
+- whether the polygon-minus-ring variant gets a test of its own, with the rule fixed beforehand, on
+  verdicts that this test did not use;
+- whether to leave the embeddings.
 
 ## 10. Four arms: model, `cgm`, post-filter, both
 
 Run only if the post-filter passes §5 and `cgm` passes its screen ([cgm.md](cgm.md) §6). If either
 fails, this section says so with the numbers and the comparison is not run.
+
+**Not run (2026-12-27).** No embedding passes §5: each of the three candidates fails the
+equal-treatment check (§9.2), so there is no post-filter to put into arms C and D. `cgm` is not
+screened yet. The design below stays as it was written.
 
 The polygons are the verified 2025 polygons of the val regions, scored by each model (E2 of `cgm.md`).
 

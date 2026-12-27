@@ -10,7 +10,7 @@ keeps that polygon.
 Sources:
     alphaearth  Google Satellite Embedding V1 (SE_COLLECTION), one year, by interactive Earth
                 Engine requests. No batch task is used.
-    tessera     TESSERA v1.1, the complete global run, one year, read as small windows from
+    tessera     TESSERA, the complete global run (v1.1-dclimate), one year, read as small windows from
                 its Zarr store with the geotessera package.
     terrifi     TerriFi location encoder at the polygon centroid. It has no year.
 
@@ -325,7 +325,7 @@ def sample_tessera(shapes: pd.DataFrame, year: int, cfg: dict, parts: Path) -> p
     """TESSERA means of one year for every row of ``shapes``."""
     from geotessera.store import GeoTesseraZarr
 
-    store = GeoTesseraZarr()    # the default store is the complete global run of v1.1
+    store = GeoTesseraZarr()    # the default store is the complete global run, v1.1-dclimate
     if year not in store.years:
         raise ValueError(f"the TESSERA store holds {store.years}, not {year}")
     logger.info("TESSERA store: %s", store.dataset)
