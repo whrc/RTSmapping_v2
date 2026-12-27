@@ -6,8 +6,8 @@ and its coordinates.** The post-filter works outside the segmentation model. It 
 polygons, reads an embedding at each one, and scores it with a logistic regression trained on the
 review verdicts. It never sees PlanetScope imagery, and it changes nothing in M1.0.
 
-**Status (2026-12-27): SPEC WRITTEN, NO FILTER SCORED.** The decision rule in §5 was fixed before any
-filter was fitted. §8 holds what the data looks like; §9 will hold the results.
+**Status (2026-12-27): THE FREE FILTERS AND THE CONTROL ARE SCORED (§9.1); NO EMBEDDING IS READ YET.**
+The decision rule in §5 was fixed before any filter was fitted. §8 holds what the data looks like.
 
 The post-filter is one of two ideas against false positives. The other is `cgm`, a tile existence gate
 inside the model ([cgm.md](cgm.md)). Each is tested alone first. If both help, §10 compares them
@@ -223,11 +223,137 @@ polygon from a look-alike.
 
 ## 8. What the data looks like (2026-12-27)
 
-To be filled by the first run of `scripts/eval_postfilter.py`, before any model is read: verdicts by
-ecoregion, latitude and `max_prob` band; the hard regions and the real RTS in them; polygon size against
-the 10 m pixel; the cells and the fold map; missing embeddings by source and latitude.
+The evaluation population is 33,193 reviewed polygons outside the test regions: 12,416 `rts`,
+14,255 `false` and 6,522 `unsure`. They lie in 53 ecoregions; 110 polygons lie outside every ecoregion
+and belong to no region here. The false rate below is the share of `false` among the firm verdicts.
+
+| `max_prob` | `false` | `rts` | `unsure` | False rate |
+|---|---:|---:|---:|---:|
+| 0.40–0.45 | 3,244 | 152 | 512 | 95.5% |
+| 0.45–0.55 | 3,917 | 744 | 1,200 | 84.0% |
+| 0.55–0.65 | 2,922 | 732 | 1,285 | 80.0% |
+| 0.65–0.80 | 2,271 | 2,162 | 1,342 | 51.2% |
+| 0.80–0.90 | 1,244 | 1,730 | 1,194 | 41.8% |
+| 0.90–1.00 | 657 | 6,896 | 989 | 8.7% |
+
+| Latitude | `false` | `rts` | `unsure` | False rate |
+|---|---:|---:|---:|---:|
+| 45–60°N | 1,072 | 30 | 214 | 97.3% |
+| 60–65°N | 1,770 | 514 | 659 | 77.5% |
+| 65–70°N | 3,543 | 2,201 | 1,528 | 61.7% |
+| 70–75°N | 6,632 | 7,083 | 3,259 | 48.4% |
+| above 75°N | 1,238 | 2,588 | 862 | 32.4% |
+
+| Region group (D1.0 `splits.yaml`) | `false` | `rts` | `unsure` | False rate |
+|---|---:|---:|---:|---:|
+| train regions | 12,681 | 11,454 | 5,773 | 52.5% |
+| val regions | 1,119 | 931 | 680 | 54.6% |
+| in no split | 455 | 31 | 69 | 93.6% |
+
+The model's confidence and the latitude both carry much of the answer before any filter is fitted.
+Two regions hold 73% of the real RTS: Canadian Middle Arctic Tundra (5,394) and Taimyr-Central Siberian
+tundra (3,613).
+
+**Hard regions.** 22 ecoregions are at least 90% false with at least 20 firm polygons. They hold
+4,790 `false` polygons, which is 33.6% of all, and **140 real RTS**. With the line at 80%, 29 regions
+hold 6,730 `false` (47.2%) and 452 real RTS.
+
+| Hard region | Group | `rts` | `false` |
+|---|---|---:|---:|
+| Kalaallit Nunaat Arctic steppe | train | 18 | 1,659 |
+| East Siberian taiga | train | 55 | 599 |
+| Pacific Coastal Mountain icefields and tundra | train | 5 | 298 |
+| Cherskii-Kolyma mountain tundra | train | 15 | 263 |
+| Davis Highlands tundra | train | 3 | 246 |
+| Interior Alaska-Yukon lowland taiga | val | 5 | 232 |
+| Scandinavian and Russian taiga | train | 1 | 201 |
+| Russian Bering tundra | train | 12 | 200 |
+| Scandinavian Montane Birch forest and grasslands | train | 5 | 178 |
+| Iceland boreal birch forests and alpine tundra | train | 7 | 141 |
+| Mid-Canada Boreal Plains forests | none | 3 | 140 |
+| Novosibirsk Islands Arctic desert | val | 3 | 132 |
+| Midwest Canadian Shield forests | train | 2 | 112 |
+| Interior Yukon-Alaska alpine tundra | train | 4 | 84 |
+| Sakhalin Island taiga | none | 0 | 52 |
+| Southern Hudson Bay taiga | none | 0 | 52 |
+| Central Canadian Shield forests | none | 1 | 49 |
+| Eastern Canadian Shield taiga | train | 1 | 45 |
+| Eastern Canadian forests | none | 0 | 34 |
+| Kola Peninsula tundra | train | 0 | 31 |
+| Alaska Peninsula montane taiga | train | 0 | 21 |
+| Arctic coastal tundra | train | 0 | 21 |
+
+**Polygon size against the 10 m pixel.** Firm polygons: smallest 230 m², 5th percentile 1,496 m²,
+median 9,999 m², 95th percentile 67,449 m², largest 825,690 m². One 10 m pixel covers 100 m². No
+polygon is smaller than one pixel, and 0.14% are smaller than four. A polygon mean at 10 m is an average
+over about 100 pixels at the median.
+
+**Blocks and folds.** The polygons fall into 3,642 cells of 50 km. The largest cell holds 2.9% of them.
+The five folds hold 5,899 to 7,150 polygons each, and the share of real RTS among their firm verdicts
+runs from 40% to 53%. The 10 km buffer drops 1,459 to 2,510 training polygons per fold, and the
+smallest train–test distance is 10.0 km in every fold. The fold map is `folds.png` of the run.
+
+Missing embeddings by source and latitude are in §9.2.
 
 ## 9. Results
+
+### 9.1 The free filters and the control (2026-12-27)
+
+Run at commit `3d1dba0`, with no `--embeddings`. Outputs: `E:\rts_postfilter\eval\free\` on the PC.
+All figures are at the threshold that keeps 99% of the real RTS, so every filter loses 124 of the
+12,416. Intervals are 95%, from 2,000 cell-bootstrap replicates.
+
+| Filter | Precision | Gain over F1, points | `false` removed | Hard regions: real RTS kept | Difference to F1, points | AUROC | AUROC within region |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| no filter | 46.6% | | 0 | 140 of 140 | | | |
+| F0 | 51.3% | −1.8 [−3.0, +0.3] | 2,589 (18.2%) | 139 of 140 | +1.4 [−1.2, +4.7] | 0.878 | 0.878 |
+| **F1** | **53.1%** | | 3,410 (23.9%) | 137 of 140 | | 0.914 | 0.915 |
+| F2 | 56.6% | +3.5 [+2.2, +5.2] | 4,832 (33.9%) | 116 of 140 | −15.0 [−22.1, −8.7], fails | 0.935 | 0.925 |
+| control | 59.5% | +6.4 [+4.8, +8.1] | 5,892 (41.3%) | 102 of 140 | −25.0 [−33.7, −16.5], fails | 0.944 | 0.913 |
+
+What the rule says:
+
+1. **The check flags the control.** A filter that knows the ecoregion by name gains 6.4 points of
+   precision over F1 and loses 38 of the 140 real RTS of the hard regions, where F1 loses 3. The check
+   is strong enough to see this, so the candidates may be read.
+2. **F2 fails the check, so the coordinates leave the baseline and F1 is the free baseline.** With
+   coordinates the filter gains 3.5 points and loses 24 of the 140.
+3. **A filter is worth having.** F1 against no filter: +6.6 points [+5.3, +7.5]. F1 removes 3,410
+   `false` polygons, 23.9% of all, with one standard for every region.
+
+Where the extra gain comes from is the main finding of this step:
+
+| Filter | Hard regions: `false` removed (of 4,790) | Hard regions: real RTS lost (of 140) | Other regions: `false` removed (of 9,465) | Other regions: real RTS lost (of 12,276) |
+|---|---:|---:|---:|---:|
+| F1 | 1,349 | 3 | 2,061 | 121 |
+| F2 | 2,782 | 24 | 2,050 | 100 |
+| control | 3,832 | 38 | 2,060 | 86 |
+
+Outside the hard regions the three filters remove the same number of `false` polygons. All of the
+extra precision of F2 and of the control is taken from the hard regions, and it is paid with their
+real RTS. This is selective deletion, learned from the data and not written as a rule, and it is what
+*One standard for every region* forbids. The gain rule alone would have passed both.
+
+Further figures, which decide nothing:
+
+- With the line at 80% the check gives the same answer: F2 −6.2 points [−9.0, −3.1], control −10.2
+  [−13.4, −6.4].
+- F1 in the region groups: train regions 47.5% → 53.8%, val regions 45.4% → 52.6%, regions in no
+  split 6.4% → 10.2%.
+- Counting every kept `unsure` polygon as not RTS, the precision of F1 is 42.2%.
+- F1 keeps 99.2% of the real RTS area. The real RTS it removes are of ordinary size.
+- The shape features add 1.8 points to the confidence alone (F0 to F1), and the interval of that
+  difference reaches 0.
+- Gradient boosting on the features of F1 gives 54.7%, against 53.1% for the linear model.
+- At other retentions the precision of F1 is 50.6% (99.5%), 56.8% (98%) and 65.0% (95%).
+- The three real RTS that F1 removes in hard regions are `rts_id` 21949 (Kalaallit Nunaat Arctic
+  steppe), 50281 (Iceland boreal birch forests and alpine tundra) and 58120 (Midwest Canadian Shield
+  forests).
+
+**A candidate now has to reach 56.1% precision** at 99% retention (F1 plus 3 points) without failing
+the check.
+
+### 9.2 The embeddings
 
 Not run yet.
 
