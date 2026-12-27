@@ -12,7 +12,8 @@
 #   docker run --rm --entrypoint python <image> -c \
 #     "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.get_arch_list())"
 #
-# Build on rts-cpu (no GPU needed), from the repo root:
+# Build on any VM with Docker and push rights to the registry (no GPU needed), from the repo
+# root. The first build, 2026-12-27, ran on rts-train during its one-time setup:
 #   docker build -f computing/Dockerfile.train_v3 \
 #     -t us-west1-docker.pkg.dev/abruptthawmapping/rts/rts-train:v3 .
 #   docker push us-west1-docker.pkg.dev/abruptthawmapping/rts/rts-train:v3

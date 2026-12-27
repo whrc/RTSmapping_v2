@@ -84,8 +84,14 @@ python interannual_inference/status.py     # the year × stage matrix
 
 ```
 # /etc/cron.d/rts-gpu-watcher
-*/5 * * * * $U cd /opt/rts/RTSmapping_v2 && /opt/rts/venv/bin/python scripts/gpu_watcher.py >> /mnt/outputs/gpu_watcher/watcher.log 2>&1
+*/5 * * * * $U cd /opt/rts/gpu_watcher/RTSmapping_v2 && /opt/rts/venv/bin/python scripts/gpu_watcher.py >> /mnt/outputs/gpu_watcher/watcher.log 2>&1
 ```
+
+Installed 2026-12-27 with `$U` = `rtsmapping_woodwellclimate_org`. The watcher runs from a checkout
+of its own, `/opt/rts/gpu_watcher/RTSmapping_v2` (a clone of `main`). The shared checkout
+`/opt/rts/RTSmapping_v2` stays on the commit that the jobs running from it need, so it cannot follow
+`main`. After a change to `scripts/gpu_watcher.py` or `configs/gpu_watcher.yaml`, run `git pull` in
+the watcher's checkout.
 
 **`rts-ops` is the single point of failure.** If it is down for hours, nobody restarts a
 preempted training VM or stops a finished fleet. Keep it on while any GPU job runs
@@ -114,7 +120,7 @@ sudo mkdir -p /opt/rts /mnt/outputs/v1.0/staging
 sudo git clone https://github.com/whrc/RTSmapping_v2.git /opt/rts/RTSmapping_v2   # public: no credential on the VM
 sudo apt-get update && sudo apt-get install -y docker.io && sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
 sudo gcloud auth configure-docker us-west1-docker.pkg.dev --quiet
-sudo docker pull us-west1-docker.pkg.dev/abruptthawmapping/rts/rts-train:v3
+sudo docker pull us-west1-docker.pkg.dev/abruptthawmapping/rts/rts-train:v3   # or build it here, see below
 # D1.0 at the physical paths the configs read: data_root (RGB, labels, EXTRA/NDVI,
 # metadata.csv, splits.yaml) and the normalization stats. ~45 GiB, free from us-west1.
 sudo gcloud storage rsync -r gs://rts-arctic-us/training/v1.0 /mnt/outputs/v1.0/data_local
@@ -123,6 +129,12 @@ sudo docker run --rm --gpus all --entrypoint python us-west1-docker.pkg.dev/abru
   -c "import torch; print(torch.cuda.get_device_capability())"       # (12, 0)
 sudo shutdown -h now
 ```
+
+`rts-train:v3` was built on `rts-train` itself during this setup (2026-12-27), with the two commands
+in the header of [`Dockerfile.train_v3`](Dockerfile.train_v3), and pushed from there; no `rts-cpu` was
+created for it. In the pushed image `torch.cuda.get_arch_list()` includes `sm_120`, the capability on
+the RTX PRO 6000 is `(12, 0)`, and a bf16 convolution runs on the GPU. Its digest is
+`sha256:488a9844e8b3dc3dc2d9985c7a9ae44246268dc62b510716f3497ff1a0b2477a`.
 
 The VM's service account can read `rts-arctic-us`: it holds `roles/editor` in
 `abruptthawmapping`. (`scripts/stage_local.py` says otherwise; that was true of PDG VMs, and it
