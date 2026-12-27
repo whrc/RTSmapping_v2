@@ -1550,6 +1550,24 @@ The legacy-name check is regex-based, so it is deliberately blind to a retired n
 
 Not covered: `describe_data`, `summary_markdown` and `main` (file writing and the fold map); they are checked by the real run that fills spec §8–§9. The decision tests use hand-made figures, so they test the rule and not the bootstrap; the equal-treatment test runs the real bootstrap.
 
+### [test_sample_polygon_embeddings.py](test_sample_polygon_embeddings.py)
+
+`scripts/sample_polygon_embeddings.py` — reads AlphaEarth, TESSERA and TerriFi at the census polygons. The tests cover the geometry and the bookkeeping. No network.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_ring_is_the_band_from_10_to_150_m_on_the_ground` | a 100 m square at 70°N: the ring's ground area is the exact area of the 10–150 m band with segmented corners (1.4% under round corners); it starts 10 m from the sides and ends at 150 m | real |
+| `test_ring_has_the_same_ground_size_at_every_latitude` | the ground area of the ring is equal at 50, 62 and 76°N, although Web Mercator stretches the map 2.66 times between them | real — a ring in map units would be 2.7 times too small at 76°N |
+| `test_simplify_drops_the_pixel_steps_and_keeps_the_shape` | a staircase outline of 1.5 m steps drops from over 120 vertices to under 12, moves by at most 2 m and keeps its area within 3% | real |
+| `test_make_chunks_covers_every_row_once_within_both_limits` | requests are contiguous, cover every row once and stay under both limits; one oversized row stands alone | real |
+| `test_parse_means_gives_nan_for_a_region_without_data_and_for_a_missing_polygon` | a masked region and a polygon missing from the answer become NaN; the columns come in a fixed order | real |
+| `test_run_in_parts_saves_finished_requests_and_asks_again_only_for_a_failed_one` | a failed request writes no part file and ends the run with an error after the others are saved; the next run asks only for it | real |
+| `test_pixel_shares_count_the_covered_share_of_each_pixel` | 40% of one pixel and all of another; the shares sum to the shape's area | real |
+| `test_weighted_mean_leaves_out_pixels_without_data` | a pixel with NaN has no weight; with no pixel left the mean is NaN | real |
+| `test_patch_request_holds_the_ring_at_any_rotation` | the window is centred on the ring and holds it at 0, 20, 45 and 70 degrees of rotation | real |
+
+Not covered: the three network readers (`reduce_request`, `tessera_means`, `sample_terrifi`) and `main`. They are checked by the dry runs in spec §9.2: AlphaEarth and TESSERA means were compared with an independent read of the same pixels.
+
 ## Coverage gaps (known)
 
 Deliberately deferred — most are better caught by Tier 2 against real data than by more synthetic fixtures. Don't close these by adding fake tests; address them when real data lands or when a bug motivates it.

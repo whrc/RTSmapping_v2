@@ -1,0 +1,19 @@
+# Packages for the tessera and terrifi sources of scripts/sample_polygon_embeddings.py
+# (docs/embedding_postfilter.md §6). Nothing here is needed for training, for inference or for
+# scripts/eval_postfilter.py. The alphaearth source needs only the Earth Engine client.
+#
+# geotessera needs Python 3.12 or newer, so these go in an environment of their own:
+#   uv venv --python 3.12 <dir>
+#   uv pip install --python <dir>/Scripts/python.exe torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+#   uv pip install --python <dir>/Scripts/python.exe -r requirements-postfilter.txt
+geotessera==0.11.1
+terrifi @ git+https://github.com/mvrl/Terrifi.git@a91688702d38da0c19dfb5c26e8074daace09175
+torch==2.16.0        # for terrifi; the CPU build is enough
+numpy==2.5.5
+pandas==3.1.2
+pyarrow==27.0.0
+pyyaml==6.0.5
+pyogrio==0.13.0
+pyproj==3.8.0
+rasterio==1.5.2
+shapely==2.2.0

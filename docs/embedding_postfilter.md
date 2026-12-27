@@ -190,9 +190,13 @@ protection.
 | Source | What it is | How it is read |
 |---|---|---|
 | AlphaEarth | Google Satellite Embedding V1, annual, 64 numbers per 10 m pixel (`SE_COLLECTION` in `data/extra_channels.py`) | Earth Engine `reduceRegions` with a mean reducer at 10 m, in interactive requests of a few hundred polygons. It uses no batch task, so the project's one batch slot stays free for the S2 exports. |
-| Tessera v1.1 | Cambridge TESSERA, annual, 128 numbers per 10 m pixel | the `geotessera` package. First a test on 200 random polygons: Tessera goes on only if at least 95% of them have data. |
-| TerriFi | MVRL location encoder: the Earth divided into territories of about 3 km, each with a learned code | the `terrifi` package on the PC, at the polygon centroid. No year. |
+| Tessera v1.1 | Cambridge TESSERA, annual, 128 numbers per 10 m pixel | the `geotessera` package. First a test on 200 random polygons: Tessera goes on only if at least 95% of them have data. It is read as one small window per polygon from the Zarr store of the complete global run (`v1.1-dclimate`). The tiles that can be downloaded are a test run and hold 1% of the polygons (§9.2). |
+| TerriFi | MVRL location encoder: the Earth divided into territories of about 3 km, each with a learned code of 1,580 numbers (768 from Sentinel-2, 768 from ground photos, 44 from climate) | the `terrifi` package on the PC, at the polygon centroid. No year. |
 
+- **One rule for both 10 m sources.** The value of a polygon is the mean over its pixels, and so is
+  the value of its ring. Each pixel counts by the share of it that lies inside the shape. The outline
+  is first simplified by 2 m on the ground, because it follows image pixels of 1–2 m that a 10 m
+  embedding cannot see.
 - **Year.** 2025, the year of the imagery behind the map, if at least 99% of the polygons have a vector
   for it. Otherwise 2024 for all polygons. For another year of the series the filter would read that
   year's embedding.
@@ -201,6 +205,11 @@ protection.
 - **A source that cannot be read** for this domain or on this PC is recorded here and left out.
 - Sampling is done by `scripts/sample_polygon_embeddings.py`, which writes one parquet per source and
   can be stopped and started again. Its extra packages are in `requirements-postfilter.txt`.
+
+```bash
+python scripts/sample_polygon_embeddings.py --source alphaearth --ids review_verdicts.csv \
+    --polygons south_rts_candidates.gpkg --out emb/alphaearth_2025.parquet      # also: tessera, terrifi
+```
 
 ## 7. The open questions of the idea note
 

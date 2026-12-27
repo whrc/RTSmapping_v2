@@ -32,13 +32,11 @@ abs_lat_edges: [45, 60, 65, 70, 75, 90]
 # Embedding sampling (spec §6)
 ring_inner_m: 10
 ring_outer_m: 150
-year: 2025
-fallback_year: 2024
-min_coverage: 0.99            # share of polygons that need a vector for `year` to be used
-tessera_pretest_n: 200
-tessera_min_coverage: 0.95
-tessera_max_points: 64        # sample points per polygon and per ring
+upload_simplify_m: 2          # outlines follow 1-2 m image pixels; a 10 m embedding cannot see them
+year: 2025                    # the rule for the year, and for leaving a source out, is in spec §6
 alphaearth_scale_m: 10
 alphaearth_chunk_coords: 30000   # polygon vertices in one Earth Engine request
 alphaearth_chunk_polygons: 250
 alphaearth_workers: 6
+tessera_chunk_polygons: 100      # polygons in one part file
+tessera_workers: 16
