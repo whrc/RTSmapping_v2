@@ -192,6 +192,23 @@ E1 FP objects at matched recall: each model's threshold is set so its object rec
 the control's own val-tuned point (MMU 600). A fail at any step is a recorded finding (ledger family E);
 the incumbent continues unchanged.
 
+**Equal-treatment report (added 2026-12-27, before any `cgm` run exists).** `cgm` is one network with
+one threshold for every region, so no rule in it sorts regions. A tile gate can still learn that a kind
+of landscape hosts no RTS, and then it treats hard regions differently in effect. Hard regions and easy
+regions get the same treatment (`CLAUDE.md`, *One standard for every region*; the rule and its worked
+test arrive with `docs/embedding_postfilter.md`). §3.2 already reads E2 inside one region, so such a
+prior earns nothing in the primary metric. This report shows the other side, on the E2 polygons of the
+val regions that are at least 90% false. The control is read at its own val-tuned threshold, and `cgm`
+at the threshold that keeps the same share of all E2 `rts` polygons. The report gives:
+
+- how many real RTS of those regions the control keeps, and how many `cgm` keeps;
+- each real RTS there that `cgm` loses and the control keeps, by `rts_id`.
+
+On the census of 2026-12-27 these regions are Interior Alaska–Yukon lowland taiga (5 `rts`, 232
+`false`) and Novosibirsk Islands Arctic desert (3 `rts`, 132 `false`): 8 real RTS. That is too few for
+a test, so the report sets no threshold and does not change the criteria above. A loss there is shown
+to the user, who decides.
+
 **Phase 0.3–0.5, decided 2026-11-20.**
 
 | phase | status | why |
