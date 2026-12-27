@@ -126,6 +126,16 @@ tundra (12 / 25).
 4. **Tile neighbourhood.** The plan said "within 1.2 km". The tile is a projected square, so the test uses
    ±1,223 m in EPSG:3857, which is much smaller on the ground at high latitude.
 
+**Re-check on the census of 2026-12-27** (§7 step 3, before the D1.0 screen; counted from the verdict
+files, 34,400 reviewed polygons). The census grew to 27,649 decided polygons, and 3,538 of them lie
+below `max_prob` 0.45, a tier the November snapshot did not hold. Correction 1 stands: precision is 51.9%,
+71.4%, 81.4%, 91.0% and 95.0% at `max_prob` ≥ 0.45, 0.65, 0.80, 0.90 and 0.95. Correction 2 stands, and
+its baseline moved: within Canadian Low Arctic the `max_prob` AUROC is now **0.847** (n = 1,418: 857
+`rts`, 561 `false`), against 0.772 in November. Part of the rise is the new low tier, which is easy to
+rank: 155 of those polygons are below 0.45, and 143 of them are false. On the 1,263 polygons at 0.45 or
+above the AUROC is 0.808. These figures belong to the deployed map (the three-seed M1.0 ensemble). The
+E2 AUROC of each run of the test is measured as §6 describes.
+
 ## 4. Environment notes (this laptop)
 
 `.venv` in the worktree (gitignored) built from `requirements_frozen.txt` (smp 0.5.0, timm 1.0.26,
@@ -192,6 +202,63 @@ E1 FP objects at matched recall: each model's threshold is set so its object rec
 the control's own val-tuned point (MMU 600). A fail at any step is a recorded finding (ledger family E);
 the incumbent continues unchanged.
 
+**How E1 and E2 are read (fixed 2026-12-27, before any `cgm` run exists).** The table leaves the
+readings open, so they are fixed here. `scripts/eval_cgm.py` computes them with the values of
+`configs/eval_cgm.yaml`. Every run is read the same way: its `best_deployment.pth`, temperature 1, no
+test-time augmentation.
+
+- **E2 polygons.** The polygons of the 2025 South census with a firm verdict (`rts` or `false`) in the
+  val regions of the data version under test. `unsure` is left out. E2 holds only what M1.0 detected, so
+  it measures how well a model tells real from false among those detections and says nothing about
+  recall. E1 covers recall.
+- **E2 score.** For each polygon the script reads one 512 px tile, centred on the polygon and snapped to
+  the tile grid, through the reader of the inference pipeline (`inference.tiles.InferenceTileDataset`).
+  The run's score is the highest probability on the pixels that the outline touches and that have
+  imagery. An outline larger than its tile is scored on the part inside.
+- **E2 AUROC** is the AUROC of that score, `rts` against `false`, among the polygons of Canadian Low
+  Arctic tundra (§3.2). Δ is the arm's AUROC minus the control's of the same seed. The script also
+  reports the AUROC of each val region and the AUROC over pairs from the same region.
+- **The control's val-tuned point.** Ground-truth objects below 600 px are set to ignore (MMU 600). The
+  point is the cell of the default grid of `scripts/tune_object_operating_point.py` with the best object
+  F1 among the cells whose pixel precision is at least 0.80, which is the rule of that script. It gives
+  a threshold, a min blob, a closing radius and an object recall *R*.
+- **E1 FP objects at matched recall.** Every run, the control included, keeps the control's min blob and
+  closing radius and is read at the highest threshold from 0.01 to 0.99 (step 0.01) at which its object
+  recall is at least *R*. Recall moves by one object at a time, about 0.8 points, so "equals" is read as
+  "is not below". The figure is the number of false-positive objects at that threshold per 1,000 val
+  tiles. A run that reaches *R* at no threshold fails the criterion.
+- **σ_ctrl** is the standard deviation (n − 1) over the control's three seeds: of their FP objects per
+  1,000 tiles, each read at the recall *R* of the seed-42 control, and of their E2 AUROC.
+- **Screen.** One pair for each pooling: `cgm` seed 42 against the control seed 42. Half the E1 lock
+  target is σ_ctrl of E1. The E2 lock target needs the paired SE of three pairs, which does not exist at
+  the screen, so the control's spread stands in for it. Two runs that differ only by seed differ by
+  √2 σ, so the mean of three such differences has SE √(2/3) σ. An arm passes the screen if its E2 AUROC
+  is above the control's by at least 0.5 × max(0.02, 2 × √(2/3) × σ_ctrl of E2) **and** its FP objects
+  per 1,000 tiles are below the control's by at least σ_ctrl of E1. The stand-in assumes that the seed
+  does not pair the two runs, which §5 supports: at one seed the two decoders start from different
+  weights.
+- **Lock.** Δ is the mean over the three pairs, and the paired SE is the standard deviation of the three
+  Δ divided by √3. E1 PR-AUC is each run's `best_smoothed` in `run_summary.json`, the figure the ledger
+  holds.
+
+The E2 polygons of the D1.0 test, from the census of 2026-12-27 (34,400 reviewed polygons; D1.0's val
+regions):
+
+| val region | `rts` | `false` |
+|---|---:|---:|
+| Canadian Low Arctic tundra | 857 | 561 |
+| Northeast Siberian coastal tundra | 55 | 157 |
+| Beringia lowland tundra | 11 | 37 |
+| Interior Alaska–Yukon lowland taiga | 5 | 232 |
+| Novosibirsk Islands Arctic desert | 3 | 132 |
+| all | 931 | 1,119 |
+
+Fourteen of the 2,050 outlines are larger than their tile. The list is
+`gs://rts-arctic-us/runs/D1.0/cgm_eval/e2_polygons.gpkg` (sha256
+`66048cfdc568ac38a2f1280b4a33319a6b3ca2ae549bceb98e4c372dd7da2a6a`), written by
+`eval_cgm.py polygons`. It is not in the repository, because it holds a verdict for each polygon. The
+scores of each run are kept next to it.
+
 **Equal-treatment report (added 2026-12-27, before any `cgm` run exists).** `cgm` is one network with
 one threshold for every region, so no rule in it sorts regions. A tile gate can still learn that a kind
 of landscape hosts no RTS, and then it treats hard regions differently in effect. Hard regions and easy
@@ -224,11 +291,15 @@ to the user, who decides.
    the `model.cgm` block, name it `cgm_<pooling>_seed42`, and train it next to the control.
 2. Check the run: `train_tile_loss` falls; `val_tile_loss` is finite; `val_realistic_pr_auc_geomean` is in
    the control's range. A gate that collapses shut shows up as PR-AUC near 0.
-3. Build E2 for that data version (Phase 0.3: tiles centred on val-region verdict polygons, read through
-   `inference.tiles.read_tile`); re-run `diag_fp_census.py` on a fresh snapshot and re-check §3.
-4. Score the control(s) on E1 and E2; write σ_ctrl into this doc (Phase 0.5).
-5. Only then score the `cgm` runs and apply §6. Record the result under family E in
-   `docs/experiment_ledger.md` and run the update ritual (`CLAUDE.md`).
+3. Build the E2 polygons for that data version (Phase 0.3): `python scripts/eval_cgm.py polygons`, on
+   any machine with geopandas. It takes the merged verdict table (`scripts/merge_review_verdicts.py`),
+   the attribute table, the outlines and that version's `splits.yaml`. Re-check §3 on the same census.
+4. Score the control's three seeds on E1 and E2, in the training image on one GPU: `eval_cgm.py score
+   --run ctrl42=<run dir> ...`, then `eval_cgm.py control --runs ctrl42 ctrl43 ctrl44`. Write the
+   control's point and σ_ctrl into this doc and commit (Phase 0.5).
+5. Only then score the `cgm` runs (`eval_cgm.py score`, then `eval_cgm.py arm --runs ...`) and apply
+   §6. Record the result under family E in `docs/experiment_ledger.md` and run the update ritual
+   (`CLAUDE.md`).
 
 **Still open from the data side (asked 2026-11-18):** how to treat `rts` outlines as positives (model-drawn
 0.30 contours: hand refine, or boundary-ignore ring); whether to cap or balance hard negatives by scene type;

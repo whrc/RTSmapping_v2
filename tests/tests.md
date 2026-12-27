@@ -1375,6 +1375,27 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 
 ---
 
+### [test_eval_cgm.py](test_eval_cgm.py)
+
+`scripts/eval_cgm.py` — the scoring of the `cgm` test (`docs/cgm.md` §6): the E2 polygons, the E2 AUROC, the control's operating point, matched recall, the screen and the equal-treatment report. Hand-made tables and geometries; no GPU, no network and no model.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_centred_window_is_on_the_tile_grid_and_centred_on_the_outline` | a 512 px window that starts on a pixel of the tile grid and whose centre is within half a pixel of the outline's centre | real |
+| `test_e2_polygons_keep_the_firm_verdicts_of_the_val_regions` | a train-region polygon and an `unsure` one are left out; each kept polygon has its window; an outline wider than the window is marked clipped | real — defines the E2 set |
+| `test_inside_mask_counts_touched_pixels_and_keeps_a_sliver` | a box over 20 x 10 pixels gives exactly those pixels; a sliver a fifth of a pixel wide still has one pixel | real — a polygon with no pixel would have no score |
+| `test_auroc_counts_pairs_and_gives_a_tie_half` | hand-counted pairs; a tie counts half; one class only → NaN | real |
+| `test_e2_figures_read_the_primary_region_and_same_region_pairs` | the primary region's AUROC, each region's, the pair-weighted within-region figure, the pooled figure, and the count of polygons with no score | real — the primary metric of the test |
+| `test_hard_val_regions_need_the_false_rate_and_the_count` | exactly 90% false counts, 85% does not, 19 polygons are too few | real |
+| `test_tuned_point_is_the_best_f1_above_the_pixel_precision_floor` | the best F1 below the precision floor is passed over; no cell above the floor → error | real — the rule of `tune_object_operating_point.py` |
+| `test_at_recall_reads_the_highest_threshold_that_reaches_the_control_recall` | recall that does not fall evenly with the threshold; recall equal to the control's counts; no threshold reaches it → `None` | real — every E1 figure is read here |
+| `test_screen_needs_both_gains_and_the_right_signs` | σ over three seeds; the E2 target from the spread and from the fixed floor; too small a gain, the wrong sign and an arm that never reaches the control's recall all fail | real — the pre-registered screen |
+| `test_equal_treatment_reads_the_arm_where_it_keeps_as_many_real_polygons` | the arm's threshold keeps as many real polygons as the control; a hard-region RTS that the arm loses and the control keeps is listed by `rts_id` | real |
+
+Not covered: `score` (it runs a model and reads the imagery bucket), `e1_rows` (object counts on the cached probability maps, through `evaluate_grid`) and the two report commands; they are checked by the real run on the training VM, first with `--limit`.
+
+---
+
 ### [test_mining.py](test_mining.py)
 
 `data/mining.py` — the shared rules that turn census verdicts into tiles (`data/mining.md`). Synthetic polygons on the z15 grid; GPU-free, network-free.
@@ -1562,6 +1583,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-27 — Scoring of the `cgm` test (`docs/cgm.md` §6): new `test_eval_cgm.py` (10), written with `scripts/eval_cgm.py` and before any run was scored. Green: 10 passed on the PC (`rts_dataset`).
 - 2026-12-23 — Per-tile positive review (`data/mining.md` §8.1): new `test_build_tile_review.py` (3); `+6` in `test_mine_stage.py` (select / rework / redrawn / lineage guard), `+10` in `test_review_store.py` and `+4` in `test_review_app.py` (tile unit), `+2` in `test_mine_select.py` (staged tile leaves the queue, restart), `+1` in `test_mining.py` (positive windows never overlap). The queue tests were rewritten: a queue row is now a tile, not a polygon. Written after the code, not before. Green: 245 passed across the 14 mining, review, claim, versions and config files (geopandas env without torch). The page JS is not run by pytest; it was driven in a browser against the app on fake data — keys, the imagery-gap refusal, a polygon change, submit. Not run: `build_tile_review.py` `main` (needs torch and the quads) and anything on the VM.
 - 2026-12-23 — `+1` in `test_mine_stage.py` (`batched_map`), after the first full negative run was killed for memory.
 - 2026-12-22 — Contact sheets: new `test_render_contact_sheets.py` (2), written with the script, not before it. Green: 2 passed.
