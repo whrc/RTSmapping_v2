@@ -13,6 +13,7 @@ column (e.g. tile_91_1573_c1_r6 -> {INPUT_PREFIX}/91/1573/{MOSAIC_NAME}_91-1573_
 
 Output dimensions are always 512x512 pixels matching the footprint extent.
 Centroids in metadata are in WGS84 (4326).
+Tile_ID is <geohash of the centroid>_<imagery year>; the year is read from MOSAIC_NAME.
 """
 
 import os
@@ -164,6 +165,21 @@ if bad_name_count:
 print(f"Tasks built: {len(tasks)}")
 
 
+# Tile_ID = geohash of the centroid + "_" + imagery year; a bare id is 2024 imagery (versions.yaml
+# SCHEME). Same rule as data/mining.py; copied because this script runs standalone in Colab.
+
+def imagery_year(blob_path: str) -> int:
+    """Imagery year from the quad filename, e.g. global_quarterly_2024q3_mosaic_91-1573_quad.tif."""
+    m = re.search(r"_(\d{4})q\d_", blob_path.split("/")[-1])
+    if not m:
+        raise ValueError(f"no imagery year (_<year>q<quarter>_) in quad filename: {blob_path}")
+    return int(m.group(1))
+
+def tile_id_year(tile_id: str) -> int:
+    """Imagery year of an existing Tile_ID."""
+    return int(tile_id.partition("_")[2] or 2024)
+
+
 # --- Resume support --------------------------------------------------------
 
 metadata_blob_path = f"{METADATA_PREFIX}{METADATA_FILENAME}"
@@ -179,13 +195,14 @@ if metadata_blob.exists():
         zip(
             existing_df["centroid_lat"].round(6),
             existing_df["centroid_lon"].round(6),
+            existing_df["Tile_ID"].map(tile_id_year),
         )
     )
     print(f"Found existing metadata: {len(existing_df)} rows, {len(done_centroids)} centroids done")
 else:
     print("No existing metadata found - starting fresh")
 
-tasks_to_run = tasks
+tasks_to_run = [{**t, "year": imagery_year(t["blob_path"])} for t in tasks]
 print(f"{len(done_centroids)} tiles already in metadata, {len(tasks_to_run)} tasks queued")
 
 if not tasks_to_run:
@@ -385,7 +402,7 @@ with concurrent.futures.ProcessPoolExecutor(
                 result = future.result()
                 if result is not None:
                     local_rgb, local_label, centroid_lat, centroid_lon = result
-                    centroid_key = (round(centroid_lat, 6), round(centroid_lon, 6))
+                    centroid_key = (round(centroid_lat, 6), round(centroid_lon, 6), task["year"])
 
                     if centroid_key in done_centroids:
                         duplicate_count += 1
@@ -393,7 +410,7 @@ with concurrent.futures.ProcessPoolExecutor(
                         os.remove(local_rgb)
                         os.remove(local_label)
                     else:
-                        uid_str = make_tile_uid(centroid_key[0], centroid_key[1])
+                        uid_str = f"{make_tile_uid(centroid_key[0], centroid_key[1])}_{centroid_key[2]}"
 
                         bucket.blob(f"{RGB_PREFIX}{uid_str}.tif").upload_from_filename(local_rgb)
                         bucket.blob(f"{LABELS_PREFIX}{uid_str}.tif").upload_from_filename(local_label)

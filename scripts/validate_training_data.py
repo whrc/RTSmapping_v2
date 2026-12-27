@@ -8,7 +8,7 @@ Checks are grouped:
   Metadata checks (all tiles)
     - metadata file exists / required columns
     - duplicate Tile_IDs
-    - duplicate centroid (lat, lon) pairs
+    - duplicate centroid (lat, lon) pairs within one imagery year
     - centroid coordinate validity (WGS84 range + plausibility)
     - UID (Tile_ID) re-derivable from centroid
     - TrainClass values in expected set
@@ -229,12 +229,13 @@ class TileValidationSuite:
             self._ok("no_dup_tile_ids", "No duplicate Tile_IDs")
 
     def test_no_duplicate_centroids(self):
-        """No duplicate (lat, lon) pairs (rounded to 6 dp)."""
+        """No duplicate (lat, lon) pairs (rounded to 6 dp) within one imagery year."""
         print("\n  3. Duplicate centroid (lat, lon)")
         df = self._df
         df["_lat6"] = df["centroid_lat"].round(6)
         df["_lon6"] = df["centroid_lon"].round(6)
-        dups = df[df.duplicated(["_lat6", "_lon6"], keep=False)]
+        df["_year"] = [str(i).partition("_")[2] or "2024" for i in df["Tile_ID"]]  # bare id = 2024
+        dups = df[df.duplicated(["_lat6", "_lon6", "_year"], keep=False)]
         if len(dups):
             self._fail("no_dup_centroids",
                        f"{len(dups)} rows share a duplicate centroid (rounded to 6dp)")
@@ -273,7 +274,7 @@ class TileValidationSuite:
                      "All centroids north of 50°N — plausible for RTS")
 
     def test_uid_rederivation(self):
-        """Tile_ID matches geohash(centroid_lat, centroid_lon); a mined id adds `_<year>`."""
+        """Tile_ID matches geohash(centroid_lat, centroid_lon); a newer id adds `_<year>`."""
         print("\n  5. UID re-derivation from centroid")
         mismatches = []
         for _, row in self._df.iterrows():
