@@ -55,6 +55,9 @@ heartbeat() {  # $1: extra JSON fields, e.g. '"wave_done": true, "pool_rc": 0'
 
 finish() {  # $1: extra heartbeat fields. Mark the wave done so nothing restarts it; power off.
   heartbeat "\"wave_done\": true, $1"
+  # The pool's log leaves the VM too. A wave that fails at once powers the VM off, and with no
+  # Spot capacity the VM cannot be started again to read the log.
+  gcloud storage cp "$LOGDIR/pool.log" "$ARCHIVE/logs/pool.log" --quiet >/dev/null 2>&1 || true
   gcloud compute instances add-metadata "$NAME" --zone "$ZONE" --project "$PROJECT" \
     --metadata wave-done=1 --quiet || log "WARN: could not mark the wave done"
   log "powering off"

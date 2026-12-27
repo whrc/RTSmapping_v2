@@ -155,7 +155,16 @@ computing/train_wave.sh --stop                                               # e
 the queue through [`run_gpu_pool.sh`](../scripts/run_gpu_pool.sh), writes a heartbeat to
 `gs://rts-arctic-us/ops/heartbeat/rts-train.json` every 10 min, marks the wave done and powers
 off. Outputs go to `/mnt/outputs/D1.0/{runs,mlflow,logs}` (`--version` names the tree by data
-id), and each finished run is copied to `gs://rts-arctic-us/runs/D1.0/`.
+id), and each finished run is copied to `gs://rts-arctic-us/runs/D1.0/`. When the wave ends, the
+pool's own log goes there too (`logs/pool.log`), so a wave that failed can be read while the VM
+is off.
+
+The VM runs the startup script from its metadata, not from the checkout. After a change to
+`train_vm_startup.sh`, install it again while the VM is stopped:
+
+```powershell
+gcloud compute instances add-metadata rts-train --zone <zone> --project abruptthawmapping --metadata-from-file startup-script=computing/train_vm_startup.sh
+```
 
 A preemption stops the VM; the watcher starts it again and the pool resumes the interrupted
 run from its newest `resume_latest-*.pth`. Those are written at validation epochs (every 5),
