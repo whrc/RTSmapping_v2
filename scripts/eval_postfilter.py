@@ -303,7 +303,8 @@ def evaluate(scores: np.ndarray, df: pd.DataFrame, hard: dict[str, np.ndarray], 
 
     Returns:
         Threshold, counts, precision, retention by count and by area, the precision that counts
-        kept `unsure` polygons as not RTS, the kept share of the real RTS of hard regions, AUROC.
+        kept `unsure` polygons as not RTS, AUROC, and for each group of hard regions: the real
+        RTS kept, the false polygons removed, and the AUROC over pairs from the same region.
     """
     y = df["y"].to_numpy()
     firm = ~np.isnan(y)
@@ -311,7 +312,7 @@ def evaluate(scores: np.ndarray, df: pd.DataFrame, hard: dict[str, np.ndarray], 
     thr = threshold_at_retention(scores[firm], real[firm], retention)
     kept = scores >= thr
     tp, fp = int((kept & real).sum()), int((kept & false).sum())
-    area = df["area_m2"].to_numpy()
+    area, region = df["area_m2"].to_numpy(), df["region"].to_numpy()
     out = {
         "threshold": thr,
         "kept": tp + fp, "real_kept": tp, "false_kept": fp,
@@ -324,13 +325,16 @@ def evaluate(scores: np.ndarray, df: pd.DataFrame, hard: dict[str, np.ndarray], 
         "precision_unsure_as_false": tp / (tp + fp + int((kept & ~firm).sum())),
         "not_judged": int(np.isinf(scores[firm]).sum()),
         "auroc": auroc(scores[firm], y[firm]),
-        "auroc_within_region": within_region_auroc(scores[firm], y[firm], df["region"].to_numpy()[firm]),
+        "auroc_within_region": within_region_auroc(scores[firm], y[firm], region[firm]),
     }
     for label, mask in hard.items():
-        h = real & mask
+        h, m = real & mask, firm & mask
         out[f"{label}_real"] = int(h.sum())
         out[f"{label}_real_kept"] = int((kept & h).sum())
         out[f"{label}_keep"] = float((kept & h).sum() / h.sum()) if h.sum() else float("nan")
+        out[f"{label}_false"] = int((false & mask).sum())
+        out[f"{label}_false_removed"] = int((~kept & false & mask).sum())
+        out[f"{label}_auroc_within_region"] = within_region_auroc(scores[m], y[m], region[m])
     return out
 
 
@@ -609,11 +613,26 @@ def summary_markdown(point: dict, boot: dict, sets: dict[str, dict], decision: d
             f"{100 * c['diff']:+.1f} [{100 * c['lo']:+.1f}, {100 * c['hi']:+.1f}]"
             f"{' FAILS' if c['fails'] else ''} | {p['auroc']:.3f} | {p['auroc_within_region']:.3f} | "
             f"{p['not_judged']} |")
-    lines += ["", "Precision % at other retentions (reported, decide nothing):", "",
-              "| filter | " + " | ".join(f"{_pct(r, 1)}%" for r in others) + " |",
-              "|---|" + "---:|" * len(others)]
+    first = point[next(iter(sets))]
+    lines += ["", f"Where each filter acts. Hard regions hold {first['hard_false']:,} false polygons and "
+              f"{first['hard_real']:,} real RTS; the other regions hold {facts['false'] - first['hard_false']:,} "
+              f"and {facts['real'] - first['hard_real']:,}.", "",
+              "| filter | hard regions: false removed | hard regions: real lost | other regions: false removed | "
+              "other regions: real lost | AUROC within region, hard regions only |",
+              "|---|---:|---:|---:|---:|---:|"]
+    for name in sets:
+        p = point[name]
+        hard_lost = p["hard_real"] - p["hard_real_kept"]
+        lines.append(f"| {name} | {p['hard_false_removed']:,} | {hard_lost} | "
+                     f"{p['false_removed'] - p['hard_false_removed']:,} | {p['real_lost'] - hard_lost} | "
+                     f"{p['hard_auroc_within_region']:.3f} |")
+    header = ["| filter | " + " | ".join(f"{_pct(r, 1)}%" for r in others) + " |", "|---|" + "---:|" * len(others)]
+    lines += ["", "Precision % at other retentions (reported, decide nothing):", ""] + header
     for name in sets:
         lines.append(f"| {name} | " + " | ".join(_pct(others[r][name]["precision"]) for r in others) + " |")
+    lines += ["", f"Real RTS of hard regions kept, of {first['hard_real']}, at the same retentions:", ""] + header
+    for name in sets:
+        lines.append(f"| {name} | " + " | ".join(str(others[r][name]["hard_real_kept"]) for r in others) + " |")
     lines += ["", "Gradient boosting on the same features (side number, decides nothing):", "",
               "| features of | precision % | AUROC | hard-region real kept % |", "|---|---:|---:|---:|"]
     lines += [f"| {n} | {_pct(v['precision'])} | {v['auroc']:.3f} | {_pct(v['hard_keep'])} |"

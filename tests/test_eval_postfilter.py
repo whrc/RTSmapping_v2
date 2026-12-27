@@ -158,6 +158,24 @@ def test_evaluate_counts_precision_retention_and_unsure():
     assert out["hard_real"] == 50 and out["hard_keep"] == 1.0
 
 
+def test_evaluate_reports_where_a_filter_acts():
+    # Hard region: false polygons score 1, 2, 3 and 6, real ones 4 and 5.
+    # Easy region: false polygons score 0 and 7, the 98 real ones 10..107.
+    df = pd.DataFrame({
+        "y": [0.0] * 4 + [1.0] * 2 + [0.0] * 2 + [1.0] * 98,
+        "area_m2": 1_000.0,
+        "region": ["hard"] * 6 + ["easy"] * 100,
+    })
+    scores = np.concatenate([[1.0, 2.0, 3.0, 6.0], [4.0, 5.0], [0.0, 7.0], 10 + np.arange(98.0)])
+    out = evaluate(scores, df, {"hard": (df["region"] == "hard").to_numpy()}, 0.99)
+    # One real RTS may go: the threshold is 5, and the polygons scoring 0..4 are removed.
+    assert out["threshold"] == 5.0 and out["real_lost"] == 1 and out["false_removed"] == 4
+    assert (out["hard_real"], out["hard_real_kept"]) == (2, 1)
+    assert (out["hard_false"], out["hard_false_removed"]) == (4, 3)
+    # Inside the hard region each real one outranks the false ones at 1, 2 and 3, not the one at 6.
+    assert out["hard_auroc_within_region"] == pytest.approx(6 / 8)
+
+
 def test_group_table_counts_each_group():
     df = pd.DataFrame({"y": [1.0, 1.0, 0.0, 0.0, np.nan, 1.0, 0.0], "g": list("aaaaabb")})
     kept = np.array([True, False, False, True, False, True, False])

@@ -1534,6 +1534,7 @@ The legacy-name check is regex-based, so it is deliberately blind to a retired n
 | `test_threshold_removes_real_rts_only_within_the_budget` | 2 of 200 real removed at 99%; false polygons below the lowest real one are removed for free | real — every precision figure is read at this threshold |
 | `test_threshold_keeps_ties_and_polygons_without_a_score` | equal scores are all kept; a polygon with score `+inf` (no embedding) is never removed | real |
 | `test_evaluate_counts_precision_retention_and_unsure` | hand-counted precision, retention, area-weighted retention, kept `unsure`, the second precision, the hard-region share | real |
+| `test_evaluate_reports_where_a_filter_acts` | in a hard region with 4 false and 2 real polygons: 3 false removed, 1 real lost, and an AUROC of 6/8 over its own pairs | real — the figures that show whether a gain comes from hard regions |
 | `test_group_table_counts_each_group` | per group: firm, removed, real lost, precision before and after; `unsure` left out | real |
 | `test_planted_feature_gives_auroc_one_and_shuffled_labels_give_chance` | a feature equal to the label gives out-of-fold AUROC > 0.999; shuffled labels give 0.5 ± 0.04 | real — a leak in the folds would show as AUROC above chance on shuffled labels |
 | `test_within_region_auroc_gives_nothing_to_a_filter_that_only_knows_the_region` | a score that is the region's prior has AUROC > 0.7 over all pairs and exactly 0.5 over same-region pairs | real |
