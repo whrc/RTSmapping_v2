@@ -312,6 +312,29 @@ their container, and a missing file would be mounted as an empty directory. Run 
 | `rts-ops` down for hours | Nobody restarts preempted training or stops a finished fleet | keep `rts-ops` on |
 | `rts-train`'s disk is lost | In-flight runs are lost; finished runs are already in `gs://rts-arctic-us/runs/` | re-run |
 
+**Before you change shape or zone, ask where the capacity is.** Compute Engine's capacity advice
+gives a Spot machine type in a region an *obtainability* score from 0 to 1 (the chance that the VM
+starts), an estimated uptime, and the zone it recommends. Its capacity history gives the Spot price
+and the share of Spot VMs preempted per day. Both only read. `gcloud alpha compute advice capacity`
+asks the same, but it needs Alpha Access, which this project does not have, so call the beta API:
+
+```bash
+API=https://compute.googleapis.com/compute/beta/projects/abruptthawmapping/regions/us-west1/advice
+AUTH="Authorization: Bearer $(gcloud auth print-access-token)"
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/capacity" -d '{"size": 1,
+  "distributionPolicy": {"targetShape": "ANY_SINGLE_ZONE"},
+  "instanceFlexibilityPolicy": {"instanceSelections": {"s": {"machineTypes": ["g4-standard-48"]}}},
+  "instanceProperties": {"scheduling": {"provisioningModel": "SPOT"}}}'
+curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/capacityHistory" -d '{
+  "instanceProperties": {"machineType": "g4-standard-48", "scheduling": {"provisioningModel": "SPOT"}},
+  "locationPolicy": {"location": "zones/us-west1-b"}, "types": ["PREEMPTION", "PRICE"]}'
+```
+
+To ask about one zone, add `"zones": [{"zone": "zones/us-west1-b"}]` to `distributionPolicy`. A
+first reading, on 2026-12-27 at 19:25 UTC, after three hours of stockouts for `rts-train`: G4 Spot
+scored 0.1 in every US region that sells it, and A100-40GB Spot scored 0.9 in us-west1-b. So
+another zone would not have helped, and another GPU would have.
+
 ---
 
 ## 8. Weekly

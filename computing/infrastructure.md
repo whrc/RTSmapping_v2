@@ -71,7 +71,10 @@ Nothing here can see the bill yet: the Budget API is disabled, and a notificatio
 
 **List prices, us-west1, per hour** (gcloud-compute.com, refreshed 2026-11-18 from the billing
 catalog; the catalog API is disabled on this project). Spot prices can change monthly — re-check
-before a large run.
+before a large run. Compute Engine's capacity history gives the current Spot price first-hand
+([gpu_operations.md](gpu_operations.md) §7): on 2026-12-27, in us-west1-b, $1.11 for
+g4-standard-48, $4.43 for g4-standard-192 and $2.20 for a2-highgpu-1g. The table and the
+estimates below still use the prices of 2026-11-18.
 
 | Machine | GPU | On-demand | Spot |
 |---|---|---|---|
