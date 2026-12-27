@@ -430,6 +430,50 @@ def test_train_smoke_resume_then_continue(synthetic_dataset, tmp_path, monkeypat
     )
 
 
+def test_train_smoke_with_cgm(synthetic_dataset, tmp_path, monkeypatch):
+    """`model.cgm` through train.main(): a frozen and two unfrozen epochs, then a resume.
+
+    `cgm` is off by default, so a break in its wiring inside train.py would stay unseen until
+    the next GPU run. tests/test_cgm.py covers the parts; this covers main(): both tile losses
+    are logged and finite, the deployment checkpoint loads the way the scoring loads it
+    (scripts/calibrate.py), and the run resumes from its newest snapshot.
+    """
+    mlruns = tmp_path / "mlruns"
+    cfg = _build_smoke_cfg(synthetic_dataset["root"], mlruns)
+    cfg["mlflow"]["tracking_uri"] = mlruns.as_uri()     # a valid file URI on Windows too
+    cfg["model"]["cgm"] = {"pooling": "max", "dropout": 0.2, "init_bias": 3.0,
+                           "loss_weight": 0.1, "min_pos_px": 5}
+    cfg["lr_schedule"]["freeze_backbone_epochs"] = 1
+    cfg["training"]["max_epochs"] = 3
+    cfg_path = tmp_path / "cgm.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg))
+    out_dir = tmp_path / "run"
+    argv = ["train.py", "--config", str(cfg_path), "--device", "cpu", "--out-dir", str(out_dir)]
+    monkeypatch.setattr(sys, "argv", argv)
+    import train  # scripts/train.py is on sys.path
+    assert train.main() == 0
+
+    for name, n in (("train_tile_loss", 3), ("val_tile_loss", 3)):
+        files = list(mlruns.glob(f"**/metrics/{name}"))
+        assert files, f"{name} was not logged"
+        vals = [float(ln.split()[1]) for ln in files[0].read_text().splitlines() if ln.strip()]
+        assert len(vals) == n and np.isfinite(vals).all(), f"{name}: {vals}"
+
+    from scripts.calibrate import load_checkpoint
+    model = load_checkpoint(cfg, str(out_dir / "checkpoints" / "best_deployment.pth"),
+                            torch.device("cpu"))
+    with torch.no_grad():
+        logits = model(torch.randn(2, 3, 64, 64))
+    assert logits.shape == (2, 1, 64, 64) and model.last_tile_logit.shape == (2, 1)
+
+    resume = sorted((out_dir / "checkpoints").glob("resume_latest-*.pth"))[-1]
+    cfg["training"]["max_epochs"] = 4
+    cfg_path.write_text(yaml.safe_dump(cfg))
+    monkeypatch.setattr(sys, "argv", argv + ["--resume", str(resume)])
+    assert train.main() == 0
+    assert (out_dir / "run_summary.json").exists()
+
+
 # --- fixed preview-tile selection (scripts/train.py _select_preview_tiles) ---
 
 def test_select_preview_tiles_uses_fixed_list(tmp_path):
