@@ -476,6 +476,11 @@ For a run without the gate it gives only the metrics of the output. They must eq
 log shows at the epoch of its best checkpoint, which the command prints. That checks the command on
 the stack before it reads a `cgm` checkpoint.
 
+The command passed this check on 2026-12-28, on the control at seed 42 (commit `764c550`). The best
+checkpoint of that run is the one of epoch 35. Its PR-AUC (0.9085), the PR-AUC at 5, 10 and 20
+negative tiles for each positive tile, the pixel IoU and the object precision, recall and F1 all
+equal the values that the run logged at epoch 35, to five decimals.
+
 One forward pass of the best checkpoint of `cgm_max` over the Val-Realistic tiles gives, for each
 tile, the gate value σ(z), and for each pixel the gated probability and the dense probability
 before the gate. Two numbers are read:
@@ -492,3 +497,14 @@ the gated one, the dense output is worse (reading 2). The follow-up is then to c
 before the gate and to apply the gate at inference only, which changes the design of §5. Both
 readings can hold in part; the two numbers show how much each explains. Either follow-up is a new
 run and is not part of this wave.
+
+### 8.3 Scoring (§7 steps 4 and 5)
+
+Every run is scored at commit `764c550`, on `rts-train`, next to the run that trains.
+
+| run | scored | E1 tiles | E2 polygons | with no imagery |
+|---|---|---:|---:|---:|
+| `ctrl42` (`aug_trivialaugment_deploy_g4_seed42`) | 2026-12-28 | 2,151 | 2,050 | 0 |
+
+The control at seeds 43 and 44 is scored when those runs finish. Then `control` gives the control's
+point and σ_ctrl, which are written here and committed before any `cgm` run is scored.
