@@ -459,7 +459,18 @@ run.
 ### 8.2 Check of the two readings (planned 2026-12-28, before any `cgm` checkpoint is evaluated)
 
 The order of §7 does not change: this check runs only after the control's point and σ_ctrl are
-committed. It does not enter the screen or the lock.
+committed. It does not enter the screen or the lock. The command is `scripts/eval_cgm.py gate`,
+written with its tests on 2026-12-28. On `rts-train` it runs as the scoring does (§7), with `R` as
+there:
+
+```bash
+bash run_in_train_image.sh <sha> python scripts/eval_cgm.py gate --dir /outputs/D1.0/cgm_eval \
+    --run ctrl42=$R/aug_trivialaugment_deploy_g4_seed42 --run cgm_max=$R/cgm_max_seed42
+```
+
+For a run without the gate it gives only the metrics of the output. They must equal what the run's
+log shows at the epoch of its best checkpoint, which the command prints. That checks the command on
+the stack before it reads a `cgm` checkpoint.
 
 One forward pass of the best checkpoint of `cgm_max` over the Val-Realistic tiles gives, for each
 tile, the gate value σ(z), and for each pixel the gated probability and the dense probability

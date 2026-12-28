@@ -1,8 +1,8 @@
 """Tests for the scoring of the `cgm` test (scripts/eval_cgm.py, docs/cgm.md §6).
 
-No GPU, no network and no model: the tests cover the parts that turn scores into the figures
-of the criteria. The two steps that run a model (`score`) and count objects on real tiles
-(`e1_rows`) are checked by the real run.
+No GPU and no network: the tests cover the parts that turn scores into the figures of the
+criteria, and the gate check of §8.2 on a small resnet18 on the CPU. The two steps that run the
+real model (`score`) and count objects on real tiles (`e1_rows`) are checked by the real run.
 """
 
 import geopandas as gpd
@@ -21,6 +21,8 @@ from scripts.eval_cgm import (
     e2_figures,
     e2_polygons,
     equal_treatment,
+    gate_pass,
+    gate_summary,
     hard_val_regions,
     inside_mask,
     recall,
@@ -158,3 +160,65 @@ def test_equal_treatment_reads_the_arm_where_it_keeps_as_many_real_polygons():
     assert (out["real_kept"], out["real"]) == (4, 6) and out["arm_threshold"] == 0.6
     assert (out["hard_real"], out["control_keeps"], out["arm_keeps"]) == (2, 2, 1)
     assert out["lost_by_arm_kept_by_control"] == [2]
+
+
+def test_gate_summary_counts_low_gates_by_tile_kind():
+    gate = np.array([0.9, 0.4, 0.05, 0.02, 0.6, 0.01])
+    n_pos = np.array([400, 9, 60, 0, 0, 0])               # three positive tiles, one below 50 px
+    out = gate_summary(gate, n_pos, min_pos_px=50)
+    assert (out["positive"]["n"], out["positive"]["below_0.5"], out["positive"]["below_0.1"]) == (3, 2, 1)
+    assert out["positive"]["skipped_by_tile_loss"] == 1
+    assert (out["negative"]["n"], out["negative"]["below_0.5"], out["negative"]["below_0.1"]) == (3, 2, 2)
+    assert out["negative"]["quantiles"]["0.5"] == pytest.approx(0.02)
+    assert gate_summary(gate[:3], n_pos[:3], 50)["negative"] == {"n": 0, "below_0.5": 0, "below_0.1": 0,
+                                                                 "quantiles": {}}
+
+
+@pytest.mark.parametrize("with_cgm", [True, False])
+def test_gate_pass_reads_the_output_and_the_dense_output_before_the_gate(with_cgm):
+    torch = pytest.importorskip("torch")
+    from models import build_model
+    from training.metrics import ValidationAccumulator
+
+    cfg = {"channels": {"rgb": True, "extra": [{"name": "ndvi", "band": 0}]},
+           "model": {"architecture": "unetplusplus", "backbone": "resnet18", "pretrained": False,
+                     "output_bias_prior": 0.005},
+           "data": {"label_ignore_index": 255}, "metrics": {"pr_auc_ratios": [5, 10, 20]},
+           "training": {"precision": "fp32"}}
+    if with_cgm:
+        cfg["model"]["cgm"] = {"pooling": "max", "dropout": 0.2, "init_bias": 3.0, "loss_weight": 0.1,
+                               "min_pos_px": 50}
+    torch.manual_seed(0)
+    model = build_model(cfg).eval()
+    if with_cgm:  # the head starts at weight 0, which gives every tile the same gate value
+        head = [m for m in model.base.classification_head.modules() if isinstance(m, torch.nn.Linear)][-1]
+        torch.nn.init.normal_(head.weight, std=1.0)
+    g = torch.Generator().manual_seed(0)
+    loader = []
+    for b in range(2):
+        labels = torch.zeros(4, 64, 64, dtype=torch.long)
+        labels[0, 10:30, 10:30] = 1                        # 400 px
+        labels[1, 0:3, 0:3] = 1                            # 9 px
+        loader.append({"image": torch.randn(4, 4, 64, 64, generator=g), "label": labels,
+                       "tile_id": [f"t{b}_{i}" for i in range(4)]})
+
+    metrics, tiles = gate_pass(model, loader, cfg, torch.device("cpu"))
+
+    def reference(logits_of) -> dict:                      # what training validation reports
+        acc = ValidationAccumulator(cfg)
+        with torch.no_grad():
+            for batch in loader:
+                acc.update(logits_of(batch["image"]).float(), batch["label"], batch["tile_id"])
+        return acc.compute()
+
+    assert metrics["output"] == pytest.approx(reference(model), nan_ok=True)
+    if not with_cgm:
+        assert set(metrics) == {"output"} and len(tiles) == 0
+        return
+    assert metrics["before_gate"] == pytest.approx(reference(lambda x: model.base(x)[0]), nan_ok=True)
+    with torch.no_grad():
+        z = torch.cat([model.base(batch["image"])[1] for batch in loader]).reshape(-1)
+    assert tiles["tile_id"].tolist() == [t for batch in loader for t in batch["tile_id"]]
+    assert tiles["n_pos_px"].tolist() == [400, 9, 0, 0] * 2
+    assert tiles["gate"].to_numpy() == pytest.approx(torch.sigmoid(z).numpy())
+    assert tiles["gate"].nunique() > 1                     # the gate differs from tile to tile

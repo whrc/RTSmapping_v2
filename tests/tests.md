@@ -1379,7 +1379,7 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 
 ### [test_eval_cgm.py](test_eval_cgm.py)
 
-`scripts/eval_cgm.py` — the scoring of the `cgm` test (`docs/cgm.md` §6): the E2 polygons, the E2 AUROC, the control's operating point, matched recall, the screen and the equal-treatment report. Hand-made tables and geometries; no GPU, no network and no model.
+`scripts/eval_cgm.py` — the scoring of the `cgm` test (`docs/cgm.md` §6): the E2 polygons, the E2 AUROC, the control's operating point, matched recall, the screen and the equal-treatment report; and the gate check of §8.2. Hand-made tables and geometries, and for the gate check a small resnet18 on the CPU; no GPU and no network.
 
 | Test | Checks | Strictness |
 |---|---|---|
@@ -1393,8 +1393,10 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 | `test_at_recall_reads_the_highest_threshold_that_reaches_the_control_recall` | recall that does not fall evenly with the threshold; recall equal to the control's counts; no threshold reaches it → `None` | real — every E1 figure is read here |
 | `test_screen_needs_both_gains_and_the_right_signs` | σ over three seeds; the E2 target from the spread and from the fixed floor; too small a gain, the wrong sign and an arm that never reaches the control's recall all fail | real — the pre-registered screen |
 | `test_equal_treatment_reads_the_arm_where_it_keeps_as_many_real_polygons` | the arm's threshold keeps as many real polygons as the control; a hard-region RTS that the arm loses and the control keeps is listed by `rts_id` | real |
+| `test_gate_summary_counts_low_gates_by_tile_kind` | gate values below 0.5 and below 0.1 are counted apart for tiles with and without RTS pixels; a positive tile under 50 px is counted as skipped by the tile loss; no tile of a kind → empty quantiles | real |
+| `test_gate_pass_reads_the_output_and_the_dense_output_before_the_gate` (×2) | with `cgm`: the metrics of the output equal those of the model's own forward, the metrics before the gate equal those of the dense logits, and each tile's gate value is σ(z); without `cgm`: only the output, no tile rows | real — it fails when the dense and the gated logits are swapped (tried); skipped where torch is missing |
 
-Not covered: `score` (it runs a model and reads the imagery bucket), `e1_rows` (object counts on the cached probability maps, through `evaluate_grid`) and the two report commands; they are checked by the real run on the training VM, first with `--limit`.
+Not covered: `score` (it runs a model and reads the imagery bucket), `e1_rows` (object counts on the cached probability maps, through `evaluate_grid`), the two report commands and the `gate` command around `gate_pass` (checkpoint and validation loader); they are checked by the real run on the training VM, `score` first with `--limit`.
 
 ---
 
@@ -1585,6 +1587,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-28 — Gate check of the `cgm` test (`docs/cgm.md` §8.2): `+3` in `test_eval_cgm.py` (`gate_summary`, `gate_pass` with and without `cgm`), written with the `gate` command and before it ran on any `cgm` checkpoint. Green: 13 passed on the PC in the venv with torch; in `rts_dataset`, which has no torch, 11 passed and 2 were skipped.
 - 2026-12-27 — `cgm` end to end: `+1` in `test_train_smoke.py` (`test_train_smoke_with_cgm`), written before the first `cgm` wave started, while it waited for Spot capacity. Green on the PC in a venv built from `requirements_frozen.txt` (torch 2.11 CPU): 1 passed, and the 24 of `test_cgm.py`. Its MLflow URI comes from `Path.as_uri()`, so unlike the older smoke tests it also runs on Windows.
 - 2026-12-27 — G4 re-baseline configs: `+3` in `test_config.py` (`test_g4_rebaseline_configs_are_the_locked_recipe`), written with the configs. Green: 24 passed in the file on the PC (`rts_dataset`).
 - 2026-12-27 — Scoring of the `cgm` test (`docs/cgm.md` §6): new `test_eval_cgm.py` (10), written with `scripts/eval_cgm.py` and before any run was scored. Green: 10 passed on the PC (`rts_dataset`).

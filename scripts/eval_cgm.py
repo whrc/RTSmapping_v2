@@ -18,6 +18,8 @@ against `false`. Every run is read the same way: temperature 1, no test-time aug
     # 4. The `cgm` runs, only after the result of step 3 stands in docs/cgm.md.
     python scripts/eval_cgm.py arm --runs cgm_max_seed42 cgm_avg_seed42 --polygons e2_polygons.gpkg \
         --dir /outputs/D1.0/cgm_eval
+    # 5. The gate check of docs/cgm.md §8.2, also only after step 3. Training image, one GPU.
+    python scripts/eval_cgm.py gate --run cgm_max=/outputs/D1.0/runs/<name> --dir /outputs/D1.0/cgm_eval
 """
 
 from __future__ import annotations
@@ -244,6 +246,76 @@ def screen(d_e2: float, d_fp: float | None, targets: dict) -> dict:
 
 
 # --------------------------------------------------------------------------
+# the gate check (docs/cgm.md §8.2)
+# --------------------------------------------------------------------------
+def gate_summary(gate: np.ndarray, n_pos: np.ndarray, min_pos_px: int) -> dict:
+    """The gate values of the positive tiles (any RTS pixel) and of the negative tiles (none).
+
+    Args:
+        gate: σ(z) of each tile.
+        n_pos: RTS pixels in each tile's label.
+        min_pos_px: the tile loss skips a positive tile with fewer RTS pixels than this.
+
+    Returns:
+        For each kind of tile: its count, how many have a gate value below 0.5 and below 0.1,
+        and five quantiles; for the positive tiles also how many the tile loss skips.
+    """
+    out = {}
+    for kind, sel in (("positive", n_pos >= 1), ("negative", n_pos == 0)):
+        g = gate[sel]
+        out[kind] = {"n": int(sel.sum()), "below_0.5": int((g < 0.5).sum()), "below_0.1": int((g < 0.1).sum()),
+                     "quantiles": {str(q): float(np.quantile(g, q)) for q in (0.05, 0.25, 0.5, 0.75, 0.95)}
+                     if len(g) else {}}
+    out["positive"]["skipped_by_tile_loss"] = int(((n_pos >= 1) & (n_pos < min_pos_px)).sum())
+    return out
+
+
+def gate_pass(model, loader, cfg: dict, device) -> tuple[dict, pd.DataFrame]:
+    """One pass over ``loader``: the validation metrics of the model's output and, for a `cgm`
+    model, of its dense output before the gate.
+
+    Args:
+        model: A model from ``build_model``, in eval mode.
+        loader: Batches with ``image``, ``label`` and ``tile_id``, as the validation loader gives.
+        cfg: The run's config (label ignore index, the metrics block, the precision).
+        device: Where the model is.
+
+    Returns:
+        ``(metrics, tiles)``. ``metrics["output"]`` is what training validation reports. For a
+        `cgm` model ``metrics["before_gate"]`` is the same for the dense output, and ``tiles``
+        has one row per tile: ``tile_id``, ``n_pos_px``, ``gate``. For a plain model ``tiles``
+        is empty.
+    """
+    import torch
+
+    from inference.predictor import _autocast
+    from models.segmentation import ExistenceGate, gate_logits
+    from training.metrics import ValidationAccumulator
+
+    gated = isinstance(model, ExistenceGate)
+    acc = {"output": ValidationAccumulator(cfg)}
+    if gated:
+        acc["before_gate"] = ValidationAccumulator(cfg)
+    rows: list[tuple] = []
+    with torch.no_grad():
+        for batch in loader:
+            images, labels = batch["image"].to(device), batch["label"].to(device)
+            with _autocast(cfg["training"]["precision"], device):
+                if gated:  # the two steps of ExistenceGate.forward, with the dense logits kept
+                    dense, z = model.base(images)
+                    logits = gate_logits(dense, z)
+                else:
+                    logits = model(images)
+            acc["output"].update(logits.float(), labels, batch["tile_id"])
+            if gated:
+                acc["before_gate"].update(dense.float(), labels, batch["tile_id"])
+                rows += zip(batch["tile_id"], (labels == 1).flatten(1).sum(dim=1).tolist(),
+                            torch.sigmoid(z.float()).reshape(-1).tolist())
+    metrics = {k: a.compute() for k, a in acc.items()}
+    return metrics, pd.DataFrame(rows, columns=["tile_id", "n_pos_px", "gate"])
+
+
+# --------------------------------------------------------------------------
 # commands
 # --------------------------------------------------------------------------
 def _load_cfg(path: str) -> dict:
@@ -428,16 +500,53 @@ def _arm(args: argparse.Namespace) -> None:
     logger.info("\n%s", "\n".join(lines))
 
 
+def _gate(args: argparse.Namespace) -> None:
+    import torch
+
+    from scripts.calibrate import build_val_loader, load_checkpoint
+    from utils.config import load_config
+
+    out = Path(args.dir)
+    out.mkdir(parents=True, exist_ok=True)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    for name, run_dir in (r.split("=", 1) for r in args.run):
+        cfg = load_config(Path(run_dir) / "config.yaml")
+        # weights come from the checkpoint, so the ImageNet download of `pretrained` is not needed
+        build = {**cfg, "model": {**cfg["model"], "pretrained": False}}
+        ckpt = Path(run_dir) / "checkpoints" / "best_deployment.pth"
+        model = load_checkpoint(build, str(ckpt), device)
+        # the epoch whose validation in the run's log this pass must repeat
+        epoch = torch.load(ckpt, map_location="cpu", weights_only=False).get("epoch")
+        metrics, tiles = gate_pass(model, build_val_loader(cfg)[0], cfg, device)
+        result = {"run_dir": run_dir, "checkpoint_epoch": epoch, "metrics": metrics}
+        line = (f"{name} (checkpoint of epoch {epoch}): PR-AUC of the output "
+                f"{metrics['output']['val_realistic_pr_auc_geomean']:.4f}")
+        if len(tiles):
+            result["gate"] = gate_summary(tiles["gate"].to_numpy(), tiles["n_pos_px"].to_numpy(),
+                                          int(cfg["model"]["cgm"].get("min_pos_px", 50)))
+            tiles.to_csv(out / f"gate_{name}.csv", index=False)
+            pos, neg = result["gate"]["positive"], result["gate"]["negative"]
+            line += (f", before the gate {metrics['before_gate']['val_realistic_pr_auc_geomean']:.4f}; gate value "
+                     f"below 0.5 on {pos['below_0.5']} of {pos['n']} positive tiles and on "
+                     f"{neg['below_0.5']} of {neg['n']} negative tiles")
+        (out / f"gate_{name}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        logger.info(line)
+
+
 def main() -> int:
     """CLI entry point."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
-    for name in ("polygons", "score", "control", "arm"):
+    for name in ("polygons", "score", "control", "arm", "gate"):
         p = sub.add_parser(name)
         p.add_argument("--config", default="configs/eval_cgm.yaml")
         if name == "polygons":
             for arg in ("verdicts", "attrs", "outlines", "regions", "splits", "out"):
                 p.add_argument(f"--{arg}", required=True)
+            continue
+        if name == "gate":
+            p.add_argument("--run", action="append", required=True, metavar="NAME=RUN_DIR")
+            p.add_argument("--dir", required=True, help="where the result is kept")
             continue
         p.add_argument("--polygons", required=True, help="the file written by the polygons command")
         p.add_argument("--dir", required=True, help="where the scores are kept")
@@ -452,7 +561,8 @@ def main() -> int:
                            help="names given to score; for control, the first is the pair's control")
     args = ap.parse_args()
     setup_logging()
-    {"polygons": _polygons, "score": _score, "control": _control, "arm": _arm}[args.command](args)
+    {"polygons": _polygons, "score": _score, "control": _control, "arm": _arm,
+     "gate": _gate}[args.command](args)
     return 0
 
 
