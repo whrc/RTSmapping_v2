@@ -8,7 +8,8 @@ It gets a model id (`versions.yaml`) only if it becomes a deployment candidate.
 
 **Status (2026-12-28): IN TEST ON D1.0, NO VERDICT YET.** Code is on `main` (§5). The wave of §7 trains
 on the G4 stack: `cgm_max_seed42` is finished, the three control runs and `cgm_avg_seed42` follow.
-What the test has shown so far is in §8.
+So far: the PR-AUC of `cgm_max_seed42` is 0.07 below the control's at the same seed, which is too far
+for the lock. The screen (E1 FP objects, E2) is not read yet. The details are in §8.
 (The work was done on the branch `v3-cgm`, now merged and deleted; "v3" meant nothing under the version
 scheme, so the name was dropped.)
 
@@ -372,31 +373,42 @@ PR-AUC is 0.8403, at epoch 40.
 |---|---|
 | `train_tile_loss` falls | yes: 1.04 at epoch 1, 0.028 at epoch 30, 0.006 at epoch 60 |
 | `val_tile_loss` is finite | yes, but it rises again after epoch 40 (table below) |
-| `val_realistic_pr_auc_geomean` is in the control's range | **no**: 0.8403, against 0.9167, 0.9216 and 0.9270 for the three seeds of M1.0 on the old node |
+| `val_realistic_pr_auc_geomean` is in the control's range | **no**: its best smoothed value is 0.8403. The control on G4 has reached 0.9134 by epoch 40 of its run, and the three seeds of M1.0 on the old node ended at 0.9167, 0.9216 and 0.9270 |
 
-The gap to M1.0 could come from the G4 stack and not from `cgm`. The control runs of this wave
-decide that, and the table shows the first of them at the same epochs as it trains.
+**The gap is `cgm`'s, not the G4 stack's.** The first control run of this wave,
+`aug_trivialaugment_deploy_g4_seed42`, has the same stack, data and seed, and no gate. When this was
+written (2026-12-28, 06:45 UTC) it had passed its validation at epoch 40. From epoch 15 it is 0.06 to
+0.12 above `cgm_max` at every validation.
 
-| epoch | `cgm_max` PR-AUC | control seed 42 (G4) PR-AUC | `cgm_max` tile loss, train | `cgm_max` tile loss, validation |
-|---:|---:|---:|---:|---:|
-| 5 | 0.3422 | 0.4983 | 0.875 | 0.976 |
-| 10 | 0.4909 | 0.5287 | 0.841 | 0.910 |
-| 15 | 0.6169 | | 0.089 | 0.056 |
-| 20 | 0.7582 | | 0.048 | 0.036 |
-| 25 | 0.7936 | | 0.035 | 0.035 |
-| 30 | 0.8321 | | 0.028 | 0.032 |
-| 35 | 0.8534 | | 0.013 | 0.042 |
-| 40 | 0.8355 | | 0.012 | 0.032 |
-| 45 | 0.8220 | | 0.009 | 0.055 |
-| 50 | 0.8300 | | 0.007 | 0.068 |
-| 55 | 0.8170 | | 0.007 | 0.080 |
-| 60 | 0.6459 | | 0.006 | 0.106 |
-| 65 | 0.6849 | | 0.008 | 0.114 |
+| epoch | `cgm_max` PR-AUC | control seed 42 (G4) PR-AUC | M1.0, three seeds (old node) PR-AUC | `cgm_max` tile loss, train | `cgm_max` tile loss, validation |
+|---:|---:|---:|---:|---:|---:|
+| 5 | 0.3422 | 0.4983 | 0.4747–0.4869 | 0.875 | 0.976 |
+| 10 | 0.4909 | 0.5287 | 0.4618–0.5813 | 0.841 | 0.910 |
+| 15 | 0.6169 | 0.7002 | 0.7119–0.7214 | 0.089 | 0.056 |
+| 20 | 0.7582 | 0.8692 | 0.8589–0.8704 | 0.048 | 0.036 |
+| 25 | 0.7936 | 0.9158 | 0.8990–0.9152 | 0.035 | 0.035 |
+| 30 | 0.8321 | 0.9159 | 0.9199–0.9206 | 0.028 | 0.032 |
+| 35 | 0.8534 | 0.9085 | 0.9226–0.9306 | 0.013 | 0.042 |
+| 40 | 0.8355 | 0.8989 | 0.9161–0.9302 | 0.012 | 0.032 |
+| 45 | 0.8220 | | 0.9020–0.9189 | 0.009 | 0.055 |
+| 50 | 0.8300 | | 0.8831–0.9162 | 0.007 | 0.068 |
+| 55 | 0.8170 | | 0.8885–0.9208 | 0.007 | 0.080 |
+| 60 | 0.6459 | | 0.8575–0.9108 | 0.006 | 0.106 |
+| 65 | 0.6849 | | 0.9068 (seed 44 only) | 0.008 | 0.114 |
 
 The backbone is frozen up to epoch 10. PR-AUC is the value of one validation; the early stop reads
-its mean over three validations.
+its mean over three validations (the smoothed PR-AUC). The M1.0 column is from the training logs of
+`aug_trivialaugment_deploy`, `_seed43` and `_seed44` in `gs://rts-arctic-us/RTS_MODEL_V2/runs/`.
+Those three runs stopped at epochs 60, 60 and 65.
 
-What the validations of this run show:
+**Does the control on G4 repeat M1.0?** One run at epoch 40 does not settle it. Up to epoch 30 the
+control is inside the range of the three M1.0 seeds or within 0.012 of it. At epochs 35 and 40 it is
+0.014 and 0.017 below the lowest M1.0 seed. Its smoothed PR-AUC there is 0.9134 and 0.9078, against
+0.9166–0.9216 and 0.9198–0.9270 for M1.0. In the M1.0 runs one validation differs from the next by up
+to 0.036 after epoch 40. The re-baseline (`computing/gpu_operations.md` §3.4) is read on the best
+smoothed PR-AUC of the three control runs when they have finished, as fixed.
+
+What the validations of `cgm_max` show:
 
 - The gate did not shut. From epoch 30 to the end, at threshold 0.5, the object recall stays
   between 0.47 and 0.55 and the pixel IoU between 0.43 and 0.51.
@@ -404,13 +416,64 @@ What the validations of this run show:
   30 to 40 (0.032) and reaches 0.114 at epoch 65.
 - PR-AUC is highest at epoch 35 and falls to 0.65–0.68 at epochs 60 and 65. In those two
   validations the dense validation loss is 0.0012–0.0016, against 0.0004–0.0006 from epoch 20 to 55.
-- From epoch 35 the PR-AUC at 5, 10 and 20 negative tiles for each positive tile agree within 0.002
+- From epoch 35 the PR-AUC at 5, 10 and 20 negative tiles for each positive tile agree within 0.003
   (0.8363, 0.8349 and 0.8352 at epoch 40). At epochs 5 and 10 they differ by 0.12 to 0.15.
 
-How these are read waits for the control at the same epochs.
+What the control adds at the same epochs:
+
+- In the control, PR-AUC falls as negative tiles are added. At epoch 40 it is 0.9035, 0.8985 and
+  0.8949 at 5, 10 and 20 negative tiles for each positive tile. That spread is 0.020 and 0.015 at
+  epochs 25 and 30, and 0.009 at epochs 35 and 40, where the schedule has gone to 30 negative tiles
+  in a batch. In `cgm_max` the spread is 0.016 and 0.013 at epochs 25 and 30, and 0.001–0.003 from
+  epoch 35. So the gate does remove highly ranked pixels of negative tiles, which is what it was
+  built for.
+- That part is small in this metric. Between 5 and 20 negative tiles for each positive tile the
+  control loses 0.009. If the loss grows in proportion to the number of negative tiles, all 20 cost
+  it about 0.012. `cgm_max` is 0.063 below the control at epoch 40, so most of what it loses is not on
+  the negative tiles. By inference it is among the pixels of the 98 positive tiles.
+- The dense validation loss is the same loss on the model's output in both runs. At epochs 25 to 40
+  it is 0.00024–0.00027 for the control and 0.0004–0.0005 for `cgm_max`.
+
+**Two readings fit these facts**, and the validations do not tell them apart:
+
+1. *The gate is wrong on some positive validation tiles.* A gate value scales every pixel of its tile,
+   so the RTS pixels of a positive tile with a low gate value fall behind background pixels of other
+   tiles. The tile loss fits this reading: it keeps falling on the training tiles and rises on the
+   validation tiles after epoch 40.
+2. *The dense output itself is worse.* The dense loss is computed on the gated output (§5), so the
+   dense logits of a tile get their gradient scaled by the tile's gate value. At epoch 40 the tile
+   loss on the training tiles is 0.012. If that loss is spread evenly, the gate value on a negative
+   training tile is about 0.01, and the dense logits of that tile get a hundredth of their gradient
+   or less. The decoder then learns far less from the negative tiles than it does in the control.
+
+§8.2 is the check that separates the two.
 
 **What it means for §6.** The screen is not changed by this check: it is read on E1 FP objects and on
-E2 AUROC, as fixed. The lock also asks for an E1 PR-AUC no more than 0.01 below the control's. If the
-control on G4 repeats M1.0, `cgm` with max pooling is 0.08 below it, and the standard deviation over
-the three seeds of M1.0 is 0.004. Then this configuration cannot reach the lock, whatever the screen
-shows.
+E2 AUROC, as fixed. The lock also asks for an E1 PR-AUC no more than 0.01 below the control's. At the
+same seed the control's best smoothed PR-AUC so far is 0.9134, which is 0.073 above the 0.8403 of
+`cgm_max`, and the standard deviation over the three seeds of M1.0 is 0.004. So `cgm` with max pooling,
+trained this way, cannot reach the lock, whatever the screen shows. The screen still says whether the
+gate removes false positive objects at all, which decides whether another way to train it is worth a
+run.
+
+### 8.2 Check of the two readings (planned 2026-12-28, before any `cgm` checkpoint is evaluated)
+
+The order of §7 does not change: this check runs only after the control's point and σ_ctrl are
+committed. It does not enter the screen or the lock.
+
+One forward pass of the best checkpoint of `cgm_max` over the Val-Realistic tiles gives, for each
+tile, the gate value σ(z), and for each pixel the gated probability and the dense probability
+before the gate. Two numbers are read:
+
+- the gate value on the 98 positive and on the 2,053 negative tiles, and how many positive tiles have
+  a gate value below 0.5;
+- `val_realistic_pr_auc_geomean` of the dense probability before the gate, next to the gated one
+  and the control's at its best checkpoint.
+
+If the PR-AUC before the gate is near the control's, the dense output is intact and the loss comes
+from the gate (reading 1). The follow-up is then a gate that holds on new regions: more
+regularisation of the head, or a floor under the gate value. If the PR-AUC before the gate is near
+the gated one, the dense output is worse (reading 2). The follow-up is then to compute the dense loss
+before the gate and to apply the gate at inference only, which changes the design of §5. Both
+readings can hold in part; the two numbers show how much each explains. Either follow-up is a new
+run and is not part of this wave.

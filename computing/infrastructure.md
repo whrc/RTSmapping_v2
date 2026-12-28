@@ -117,11 +117,14 @@ positive tiles, so its time follows the batch split of the curriculum stage
 The 1:10 and the 1:15 stage give the same split at batch 32, so they take the same time. One
 validation with its checkpoints adds about 35 s every 5 epochs. The run stopped at epoch 65
 after 4.81 h, which is $5.3 at the Spot price of 2026-12-27 ($1.11 an hour). The first ten
-epochs of the control (`aug_trivialaugment_deploy_g4_seed42`) took the same 31 s. From these
-stage times a run that stops at epoch 85 takes 7.0 h ($7.7) and one that stops at epoch 100
-takes 8.6 h ($9.5); these two are computed, and the first control run to finish replaces
-them. From epoch 101 the schedule is 1:20, which leaves one positive in a batch and so twice
-the batches; no run on G4 has reached it. `nvidia-smi` showed 40.9 GB in use while the
+epochs of the control (`aug_trivialaugment_deploy_g4_seed42`) took the same 31 s, and its
+epochs 11 to 41 took 153 s and 383 s. The three M1.0 runs stopped at epochs 60, 60 and 65
+(their logs are in `gs://rts-arctic-us/RTS_MODEL_V2/runs/`) after 7.8 to 9.2 h on the A100
+node. From the stage times a run on G4 that stops at epoch 60 takes 4.3 h ($4.7) and one that
+stops at epoch 65 takes 4.8 h ($5.3); each further five epochs add 0.54 h. These are computed,
+and the first control run to finish replaces them. From epoch 101 the schedule is 1:20, which
+leaves one positive in a batch and so twice the batches; no run on G4 has reached it.
+`nvidia-smi` showed 40.9 GB in use while the
 backbone trained, so a 40 GB card is at its limit for this recipe. At 2× the tiles a run
 costs about double. The benchmark of 2026-12-27 compared 8 and 40 workers on the first stage
 only (31–35 s against 34–36 s per epoch), so the configs keep 8.
