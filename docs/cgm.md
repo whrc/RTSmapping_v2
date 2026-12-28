@@ -495,12 +495,13 @@ before the gate. The check reads:
      right on every positive tile would give;
   3. the dense probability before the gate, on every tile.
 
-**Changed on 2026-12-28, 09:30 UTC, before any `cgm` checkpoint is evaluated.** The first version of
-this plan read outputs 1 and 3 only, and took a PR-AUC of output 3 near that of output 1 as the sign
-of reading 2. That rule does not hold. The loss of §5 is computed on the gated output, so nothing
-asks the dense output to be low on a negative tile whose gate is shut. Output 3 can then be far
-below the control for that reason alone, whichever reading is true. Output 2 leaves that part out,
-because it differs from the model's output on the positive tiles only.
+**Changed on 2026-12-28, 08:58 UTC (commit `7063aee`), before any `cgm` checkpoint is evaluated.**
+The first version of this plan read outputs 1 and 3 only, and took a PR-AUC of output 3 near that
+of output 1 as the sign of reading 2. That rule does not hold. The loss of §5 is computed on the
+gated output, so nothing asks the dense output to be low on a negative tile whose gate is shut.
+Output 3 can then be far below the control for that reason alone, whichever reading is true.
+Output 2 leaves that part out, because it differs from the model's output on the positive tiles
+only.
 
 The gap between the control and output 1 has two parts:
 
