@@ -6,8 +6,9 @@ the block the model is the plain UNet++ and nothing changes. M1.0 (deployed) is 
 here. Whether `cgm` is adopted is decided by the criteria in §6, on whatever data version it is tested.
 It gets a model id (`versions.yaml`) only if it becomes a deployment candidate.
 
-**Status (2026-11-20): BUILT, READY TO TRAIN, NOT RUN.** Code is on `main` (§5). Two ready screen
-configs on D1.0: `configs/cgm_max_seed42.yaml`, `configs/cgm_avg_seed42.yaml`. Launch order in §7.
+**Status (2026-12-28): IN TEST ON D1.0, NO VERDICT YET.** Code is on `main` (§5). The wave of §7 trains
+on the G4 stack: `cgm_max_seed42` is finished, the three control runs and `cgm_avg_seed42` follow.
+What the test has shown so far is in §8.
 (The work was done on the branch `v3-cgm`, now merged and deleted; "v3" meant nothing under the version
 scheme, so the name was dropped.)
 
@@ -356,3 +357,60 @@ version, not to `cgm`.
 laptop-only workarounds. Raw inputs live in GCS (paths in §2), not in the repo. The original approved plan
 is in `C:/Users/Yili Yang/.claude/plans/plan-for-a-new-temporal-kitten.md` (outside the repo; §3 and §6
 above supersede it).
+
+## 8. The D1.0 test (wave `w20261227-2004`)
+
+The results of the test of §7 go here, step by step. The wave trains on one RTX PRO 6000 (`rts-train`,
+commit `e1135da`), so its five runs go one after another.
+
+### 8.1 Run check (§7 step 2)
+
+**`cgm_max_seed42`** finished on 2026-12-28 after 4.81 h. It stopped at epoch 65. Its best smoothed
+PR-AUC is 0.8403, at epoch 40.
+
+| check | result |
+|---|---|
+| `train_tile_loss` falls | yes: 1.04 at epoch 1, 0.028 at epoch 30, 0.006 at epoch 60 |
+| `val_tile_loss` is finite | yes, but it rises again after epoch 40 (table below) |
+| `val_realistic_pr_auc_geomean` is in the control's range | **no**: 0.8403, against 0.9167, 0.9216 and 0.9270 for the three seeds of M1.0 on the old node |
+
+The gap to M1.0 could come from the G4 stack and not from `cgm`. The control runs of this wave
+decide that, and the table shows the first of them at the same epochs as it trains.
+
+| epoch | `cgm_max` PR-AUC | control seed 42 (G4) PR-AUC | `cgm_max` tile loss, train | `cgm_max` tile loss, validation |
+|---:|---:|---:|---:|---:|
+| 5 | 0.3422 | 0.4983 | 0.875 | 0.976 |
+| 10 | 0.4909 | 0.5287 | 0.841 | 0.910 |
+| 15 | 0.6169 | | 0.089 | 0.056 |
+| 20 | 0.7582 | | 0.048 | 0.036 |
+| 25 | 0.7936 | | 0.035 | 0.035 |
+| 30 | 0.8321 | | 0.028 | 0.032 |
+| 35 | 0.8534 | | 0.013 | 0.042 |
+| 40 | 0.8355 | | 0.012 | 0.032 |
+| 45 | 0.8220 | | 0.009 | 0.055 |
+| 50 | 0.8300 | | 0.007 | 0.068 |
+| 55 | 0.8170 | | 0.007 | 0.080 |
+| 60 | 0.6459 | | 0.006 | 0.106 |
+| 65 | 0.6849 | | 0.008 | 0.114 |
+
+The backbone is frozen up to epoch 10. PR-AUC is the value of one validation; the early stop reads
+its mean over three validations.
+
+What the validations of this run show:
+
+- The gate did not shut. From epoch 30 to the end, at threshold 0.5, the object recall stays
+  between 0.47 and 0.55 and the pixel IoU between 0.43 and 0.51.
+- The tile loss keeps falling on the training tiles. On the validation tiles it is lowest at epochs
+  30 to 40 (0.032) and reaches 0.114 at epoch 65.
+- PR-AUC is highest at epoch 35 and falls to 0.65–0.68 at epochs 60 and 65. In those two
+  validations the dense validation loss is 0.0012–0.0016, against 0.0004–0.0006 from epoch 20 to 55.
+- From epoch 35 the PR-AUC at 5, 10 and 20 negative tiles for each positive tile agree within 0.002
+  (0.8363, 0.8349 and 0.8352 at epoch 40). At epochs 5 and 10 they differ by 0.12 to 0.15.
+
+How these are read waits for the control at the same epochs.
+
+**What it means for §6.** The screen is not changed by this check: it is read on E1 FP objects and on
+E2 AUROC, as fixed. The lock also asks for an E1 PR-AUC no more than 0.01 below the control's. If the
+control on G4 repeats M1.0, `cgm` with max pooling is 0.08 below it, and the standard deviation over
+the three seeds of M1.0 is 0.004. Then this configuration cannot reach the lock, whatever the screen
+shows.
