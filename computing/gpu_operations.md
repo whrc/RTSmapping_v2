@@ -194,6 +194,38 @@ minute later found none. When the configs of two waves are ready, put them in on
    the stack change from the coming data change; the new data's own baseline then runs on the
    same stack.
 
+   **State on 2026-12-28: two of the three runs are finished.** The rule is read when the third
+   has finished. The mean passes if it is at least 0.9106, which needs 0.9056 from seed 44.
+
+   | seed | G4: best smoothed PR-AUC | G4: stopped at epoch | M1.0 on the old node: best smoothed PR-AUC | G4 minus M1.0 |
+   |---:|---:|---:|---:|---:|
+   | 42 | 0.9134 | 60 | 0.9167 | −0.0033 |
+   | 43 | 0.9128 | 60 | 0.9216 | −0.0088 |
+   | 44 | trains | | 0.9270 | |
+
+   Both G4 runs are below M1.0 at the same seed. Up to epoch 30 their validations are inside
+   the range of the three M1.0 runs, or within 0.012 of it. From epoch 30 to epoch 35 the PR-AUC
+   rises in all three M1.0 runs, by 0.002 to 0.010, and falls in both G4 runs, by 0.007 and
+   0.006. At epochs 35 and 40 both G4 runs are 0.009 to 0.017 below the lowest M1.0 run. That
+   does not yet show that the stack makes a difference: if it made none, the two lowest of five
+   runs would both be G4 runs in one case out of ten.
+
+   What was checked on 2026-12-28:
+
+   - *The evaluation is the same on both stacks.* `scripts/eval_cgm.py gate` read the three
+     M1.0 checkpoints on `rts-train` with the wave's code. Each is the checkpoint of epoch 40.
+     Their PR-AUC is 0.9161, 0.9217 and 0.9301, and the M1.0 logs have 0.9161, 0.9216 and 0.9302
+     at epoch 40. So the same weights give the same value, and a difference between the runs
+     comes from the training.
+   - *The config is the same.* The resolved configs of the M1.0 run and the G4 run at seed 43
+     differ only in the run name, the label of the data version and the bucket of one path.
+   - *The code.* The commits since 2026-06-22 that touch the training are switched off in this
+     config (the minimum mapping unit, the annealing of the augmentation, `cgm`, extra data
+     roots, the tile allowlist), or they act only on a resume. A read of their diff found none
+     that changes this recipe.
+   - *What differs.* The GPU, and PyTorch: 2.8 in `rts-train:v3`, 2.4 on the old node.
+     `segmentation-models-pytorch`, `timm`, `albumentations` and `numpy` have the same versions.
+
 ### 3.5 Harvest
 
 On `ARCHITECTURE`, copy the run summaries down and run the usual ritual (`CLAUDE.md`):

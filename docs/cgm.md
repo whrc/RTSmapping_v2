@@ -7,8 +7,8 @@ here. Whether `cgm` is adopted is decided by the criteria in §6, on whatever da
 It gets a model id (`versions.yaml`) only if it becomes a deployment candidate.
 
 **Status (2026-12-28): IN TEST ON D1.0, NO VERDICT YET.** Code is on `main` (§5). The wave of §7 trains
-on the G4 stack: `cgm_max_seed42` and the control at seed 42 are finished; the control at seeds 43 and
-44 and `cgm_avg_seed42` follow.
+on the G4 stack: `cgm_max_seed42` and the control at seeds 42 and 43 are finished; the control at
+seed 44 and `cgm_avg_seed42` follow.
 So far: the PR-AUC of `cgm_max_seed42` is 0.07 below the control's at the same seed, which is too far
 for the lock. The screen (E1 FP objects, E2) is not read yet. The details are in §8.
 (The work was done on the branch `v3-cgm`, now merged and deleted; "v3" meant nothing under the version
@@ -405,14 +405,13 @@ its mean over three validations (the smoothed PR-AUC). The M1.0 column is from t
 `aug_trivialaugment_deploy`, `_seed43` and `_seed44` in `gs://rts-arctic-us/RTS_MODEL_V2/runs/`.
 Those three runs stopped at epochs 60, 60 and 65.
 
-**Does the control on G4 repeat M1.0?** One run does not settle it. Its best smoothed PR-AUC is
-0.9134. That is 0.003 below M1.0 at the same seed (0.9167) and 0.008 below the mean of the three M1.0
-seeds (0.9218), whose standard deviation is 0.004. In single validations the control is inside the
-range of the three M1.0 seeds, or within 0.012 of it, up to epoch 30 and at epochs 50 and 60. At
-epochs 35, 40, 45 and 55 it is below the lowest M1.0 seed, by 0.014, 0.017, 0.027 and 0.005. In the
-M1.0 runs one validation differs from the next by up to 0.036 after epoch 40. The re-baseline
-(`computing/gpu_operations.md` §3.4) is read on the best smoothed PR-AUC of the three control runs
-when they have finished, as fixed.
+**Does the control on G4 repeat M1.0?** That question is the re-baseline of the G4 stack. Its
+rule, its state and what was checked are in
+[`computing/gpu_operations.md`](../computing/gpu_operations.md) §3.4. In short, on 2026-12-28: the
+control at seeds 42 and 43 ended at 0.9134 and 0.9128, which is 0.003 and 0.009 below M1.0 at the
+same seeds, and the rule is read when the control at seed 44 has finished. The same weights give
+the same PR-AUC on both stacks, so the difference comes from the training. It does not enter the
+comparison of `cgm` with the control, because both train on the G4 stack.
 
 What the validations of `cgm_max` show:
 
@@ -531,6 +530,7 @@ changed.
 | run | scored | E1 tiles | E2 polygons | with no imagery |
 |---|---|---:|---:|---:|
 | `ctrl42` (`aug_trivialaugment_deploy_g4_seed42`) | 2026-12-28 | 2,151 | 2,050 | 0 |
+| `ctrl43` (`aug_trivialaugment_deploy_g4_seed43`) | 2026-12-28 | 2,151 | 2,050 | 0 |
 
 **The control's point.** §6 reads it from the control at seed 42 alone, so it does not wait for the
 other seeds. A trial of `control` with that one run, on the full grid, gave it on 2026-12-28:
@@ -546,6 +546,6 @@ grid could give another point. The grid is the default one of
 The trial took 21 min for 153 thresholds (the 54 of the grid, which are 18 thresholds at 3 closing
 radii, and the 99 of one run), 8 s each on average, on one CPU core next to a run that trains.
 
-**σ_ctrl** needs the control at seeds 43 and 44. They are scored when those runs finish. Then
+**σ_ctrl** needs the control at seed 44 too. It is scored when that run finishes. Then
 `control` runs on the three seeds, and its table and σ_ctrl are written here and committed before
 any `cgm` run is scored.
