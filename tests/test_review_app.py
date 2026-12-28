@@ -13,6 +13,10 @@ Spec: `post-inference/review_campaign.md` §6, §10.
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
+
 import pytest
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import NotFound
@@ -507,6 +511,36 @@ def test_a_tile_batch_submits_verdicts_polygon_changes_and_what_was_approved(til
     assert (over["rts_id"], over["verdict"], over["previous_verdict"]) == (12, "false", "rts")
     # The next reviewer of a tile that holds polygon 12 sees the census as it is now.
     assert client.get("/api/batch/b00000").status_code == 409
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+@pytest.mark.parametrize("pressed, changes, verdict", [
+    (None, {}, None),                                   # skipped: still open
+    (None, {"11": "false"}, None),                      # one RTS is left
+    (None, {"11": "false", "12": "false"}, "drop"),     # emptied: nobody has to press drop
+    (None, {"11": "false", "12": "unsure"}, "drop"),
+    ("select", {"11": "false", "12": "false"}, "drop"),
+    ("select", {"11": "false"}, "select"),              # and back, once a polygon is yes again
+    ("rework", {"11": "false", "12": "false"}, "rework"),
+    ("drop", {}, "drop"),
+])
+def test_the_tile_page_drops_a_tile_with_no_rts_left(pressed, changes, verdict):
+    """Runs the page's own script in node. Tile 2 holds no RTS polygon and is never judged."""
+    import review.app as app_mod
+
+    page = (app_mod.STATIC / "tile.html").read_text(encoding="utf-8")
+    script = page.split("<script>")[1].split("</script>")[0]
+    polys = [{"id": i, "inside": i != 13, "status": "rts", "pts": []} for i in (11, 12, 13)]
+    state = {"items": [{"rts_id": 1, "polys": polys}, {"rts_id": 2, "polys": []}],
+             "verdicts": {"1": pressed} if pressed else {}, "changes": changes}
+    program = (
+        "var document = {addEventListener() {}}, setInterval = () => 0,"
+        " fetch = () => new Promise(() => {});\n" + script +
+        f"\n({{items, verdicts, changes}} = {json.dumps(state)});"
+        "console.log(JSON.stringify([items.map(f => verdictOf(f) || null), nextOpen(1)]));")
+    out = subprocess.run(["node", "-"], input=program, capture_output=True, text=True,
+                         encoding="utf-8", timeout=30, check=True).stdout
+    assert json.loads(out) == [[verdict, None], 1 if verdict else 0]
 
 
 def test_a_tile_select_that_approves_nothing_is_a_400(tile_app):

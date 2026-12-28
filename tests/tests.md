@@ -1277,6 +1277,7 @@ plus a stubbed IAP verifier, via FastAPI's `TestClient`.
 | `test_the_tile_app_serves_its_own_page_and_its_verdicts` | `REVIEW_UNIT=tile`: `/` is `tile.html`, `/api/config` reports select / rework / drop | shallow — the page JS is not run; it was driven by hand in a browser on fake data (2026-12-23) |
 | `test_a_tile_item_carries_its_image_and_its_polygons_with_the_census_verdict_now` | an item has `tile_url`, `tile_id`, `win`, `nodata` and its polygons with `inside` and the census verdict now (`unreviewed` when none); the image is served | real — what the page draws as the label |
 | `test_a_tile_batch_submits_verdicts_polygon_changes_and_what_was_approved` | end to end: `verdicts` + `changes` + `polygons` → the tile record and the census override | real |
+| `test_the_tile_page_drops_a_tile_with_no_rts_left` (8 cases) | the page's own script, run in node: a tile whose RTS are all changed to no / unsure counts as drop, a pressed rework stands, a polygon set back to yes restores the verdict, and an open tile is found | real — skipped where node is missing; drawing and clicks are not covered |
 | `test_a_tile_select_that_approves_nothing_is_a_400` | the store's refusal reaches the client as a 400 | real |
 
 ### [test_review_merge.py](test_review_merge.py)
@@ -1562,6 +1563,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-28 — A tile with no RTS left counts as drop (`data/mining.md` §8.1): `+1` in `test_review_app.py` (8 cases), the first test that runs `tile.html`'s script (in node). Clicks, the submit button and the resume were driven by hand in a browser on fake data.
 - 2026-12-23 — Per-tile positive review (`data/mining.md` §8.1): new `test_build_tile_review.py` (3); `+6` in `test_mine_stage.py` (select / rework / redrawn / lineage guard), `+10` in `test_review_store.py` and `+4` in `test_review_app.py` (tile unit), `+2` in `test_mine_select.py` (staged tile leaves the queue, restart), `+1` in `test_mining.py` (positive windows never overlap). The queue tests were rewritten: a queue row is now a tile, not a polygon. Written after the code, not before. Green: 245 passed across the 14 mining, review, claim, versions and config files (geopandas env without torch). The page JS is not run by pytest; it was driven in a browser against the app on fake data — keys, the imagery-gap refusal, a polygon change, submit. Not run: `build_tile_review.py` `main` (needs torch and the quads) and anything on the VM.
 - 2026-12-23 — `+1` in `test_mine_stage.py` (`batched_map`), after the first full negative run was killed for memory.
 - 2026-12-22 — Contact sheets: new `test_render_contact_sheets.py` (2), written with the script, not before it. Green: 2 passed.
