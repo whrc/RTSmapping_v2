@@ -472,7 +472,7 @@ bash run_in_train_image.sh <sha> python scripts/eval_cgm.py gate --dir /outputs/
     --run ctrl42=$R/aug_trivialaugment_deploy_g4_seed42 --run cgm_max=$R/cgm_max_seed42
 ```
 
-For a run without the gate it gives only the metrics of the output. They must equal what the run's
+For a run without the gate it gives only the metrics of its output. They must equal what the run's
 log shows at the epoch of its best checkpoint, which the command prints. That checks the command on
 the stack before it reads a `cgm` checkpoint.
 
@@ -483,20 +483,40 @@ equal the values that the run logged at epoch 35, to five decimals.
 
 One forward pass of the best checkpoint of `cgm_max` over the Val-Realistic tiles gives, for each
 tile, the gate value σ(z), and for each pixel the gated probability and the dense probability
-before the gate. Two numbers are read:
+before the gate. The check reads:
 
 - the gate value on the 98 positive and on the 2,053 negative tiles, and how many positive tiles have
   a gate value below 0.5;
-- `val_realistic_pr_auc_geomean` of the dense probability before the gate, next to the gated one
-  and the control's at its best checkpoint.
+- `val_realistic_pr_auc_geomean` of three outputs of that pass, next to the control's at its best
+  checkpoint:
+  1. the model's output, which has the gate on every tile;
+  2. the output with the gate open on the positive tiles: the dense probability on the tiles whose
+     label has an RTS pixel, and the gated probability on all others. It is what a gate that is
+     right on every positive tile would give;
+  3. the dense probability before the gate, on every tile.
 
-If the PR-AUC before the gate is near the control's, the dense output is intact and the loss comes
-from the gate (reading 1). The follow-up is then a gate that holds on new regions: more
-regularisation of the head, or a floor under the gate value. If the PR-AUC before the gate is near
-the gated one, the dense output is worse (reading 2). The follow-up is then to compute the dense loss
-before the gate and to apply the gate at inference only, which changes the design of §5. Both
-readings can hold in part; the two numbers show how much each explains. Either follow-up is a new
-run and is not part of this wave.
+**Changed on 2026-12-28, 09:30 UTC, before any `cgm` checkpoint is evaluated.** The first version of
+this plan read outputs 1 and 3 only, and took a PR-AUC of output 3 near that of output 1 as the sign
+of reading 2. That rule does not hold. The loss of §5 is computed on the gated output, so nothing
+asks the dense output to be low on a negative tile whose gate is shut. Output 3 can then be far
+below the control for that reason alone, whichever reading is true. Output 2 leaves that part out,
+because it differs from the model's output on the positive tiles only.
+
+The gap between the control and output 1 has two parts:
+
+- Output 2 minus output 1 is what the gate costs on the positive tiles (reading 1). It is also the
+  most that a better gate can win back.
+- The control minus output 2 is what is left when the gate is right on every positive tile. It is
+  the loss of the dense output on the positive tiles (reading 2), less what the gate wins on the
+  negative tiles. §8.1 puts that win at about 0.01.
+
+Output 3 is reported and does not tell the readings apart. It shows how far the dense output
+depends on the gate on the negative tiles.
+
+If the first part is most of the gap, the follow-up is a gate that holds on new regions: more
+regularisation of the head, or a floor under the gate value. If the second part is most of it, the
+follow-up is to compute the dense loss before the gate and to apply the gate at inference only,
+which changes the design of §5. Either follow-up is a new run and is not part of this wave.
 
 ### 8.3 Scoring (§7 steps 4 and 5)
 

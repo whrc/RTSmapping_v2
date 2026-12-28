@@ -272,7 +272,7 @@ def gate_summary(gate: np.ndarray, n_pos: np.ndarray, min_pos_px: int) -> dict:
 
 def gate_pass(model, loader, cfg: dict, device) -> tuple[dict, pd.DataFrame]:
     """One pass over ``loader``: the validation metrics of the model's output and, for a `cgm`
-    model, of its dense output before the gate.
+    model, of its output with the gate taken away from all tiles or from the positive tiles.
 
     Args:
         model: A model from ``build_model``, in eval mode.
@@ -282,9 +282,11 @@ def gate_pass(model, loader, cfg: dict, device) -> tuple[dict, pd.DataFrame]:
 
     Returns:
         ``(metrics, tiles)``. ``metrics["output"]`` is what training validation reports. For a
-        `cgm` model ``metrics["before_gate"]`` is the same for the dense output, and ``tiles``
-        has one row per tile: ``tile_id``, ``n_pos_px``, ``gate``. For a plain model ``tiles``
-        is empty.
+        `cgm` model there are two more readings of the same pass. ``metrics["before_gate"]``
+        is the dense output, so no tile has a gate. ``metrics["gate_open_on_positive_tiles"]``
+        is the dense output on the tiles with an RTS pixel in the label and the gated output
+        on the others, so the gate acts only where it should close. ``tiles`` has one row
+        per tile: ``tile_id``, ``n_pos_px``, ``gate``. For a plain model ``tiles`` is empty.
     """
     import torch
 
@@ -296,6 +298,7 @@ def gate_pass(model, loader, cfg: dict, device) -> tuple[dict, pd.DataFrame]:
     acc = {"output": ValidationAccumulator(cfg)}
     if gated:
         acc["before_gate"] = ValidationAccumulator(cfg)
+        acc["gate_open_on_positive_tiles"] = ValidationAccumulator(cfg)
     rows: list[tuple] = []
     with torch.no_grad():
         for batch in loader:
@@ -308,9 +311,11 @@ def gate_pass(model, loader, cfg: dict, device) -> tuple[dict, pd.DataFrame]:
                     logits = model(images)
             acc["output"].update(logits.float(), labels, batch["tile_id"])
             if gated:
+                n_pos = (labels == 1).flatten(1).sum(dim=1)
+                opened = torch.where((n_pos > 0)[:, None, None, None], dense.float(), logits.float())
                 acc["before_gate"].update(dense.float(), labels, batch["tile_id"])
-                rows += zip(batch["tile_id"], (labels == 1).flatten(1).sum(dim=1).tolist(),
-                            torch.sigmoid(z.float()).reshape(-1).tolist())
+                acc["gate_open_on_positive_tiles"].update(opened, labels, batch["tile_id"])
+                rows += zip(batch["tile_id"], n_pos.tolist(), torch.sigmoid(z.float()).reshape(-1).tolist())
     metrics = {k: a.compute() for k, a in acc.items()}
     return metrics, pd.DataFrame(rows, columns=["tile_id", "n_pos_px", "gate"])
 
@@ -526,9 +531,10 @@ def _gate(args: argparse.Namespace) -> None:
                                           int(cfg["model"]["cgm"].get("min_pos_px", 50)))
             tiles.to_csv(out / f"gate_{name}.csv", index=False)
             pos, neg = result["gate"]["positive"], result["gate"]["negative"]
-            line += (f", before the gate {metrics['before_gate']['val_realistic_pr_auc_geomean']:.4f}; gate value "
-                     f"below 0.5 on {pos['below_0.5']} of {pos['n']} positive tiles and on "
-                     f"{neg['below_0.5']} of {neg['n']} negative tiles")
+            auc = {k: m["val_realistic_pr_auc_geomean"] for k, m in metrics.items()}
+            line += (f", with the gate open on the positive tiles {auc['gate_open_on_positive_tiles']:.4f}, "
+                     f"before the gate {auc['before_gate']:.4f}; gate value below 0.5 on {pos['below_0.5']} of "
+                     f"{pos['n']} positive tiles and on {neg['below_0.5']} of {neg['n']} negative tiles")
         (out / f"gate_{name}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         logger.info(line)
 

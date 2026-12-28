@@ -175,7 +175,7 @@ def test_gate_summary_counts_low_gates_by_tile_kind():
 
 
 @pytest.mark.parametrize("with_cgm", [True, False])
-def test_gate_pass_reads_the_output_and_the_dense_output_before_the_gate(with_cgm):
+def test_gate_pass_reads_the_output_with_and_without_the_gate(with_cgm):
     torch = pytest.importorskip("torch")
     from models import build_model
     from training.metrics import ValidationAccumulator
@@ -208,14 +208,22 @@ def test_gate_pass_reads_the_output_and_the_dense_output_before_the_gate(with_cg
         acc = ValidationAccumulator(cfg)
         with torch.no_grad():
             for batch in loader:
-                acc.update(logits_of(batch["image"]).float(), batch["label"], batch["tile_id"])
+                acc.update(logits_of(batch).float(), batch["label"], batch["tile_id"])
         return acc.compute()
 
-    assert metrics["output"] == pytest.approx(reference(model), nan_ok=True)
+    def opened(batch):                                     # no gate on the two tiles with RTS pixels
+        positive = torch.tensor([True, True, False, False])[:, None, None, None]
+        return torch.where(positive, model.base(batch["image"])[0], model(batch["image"]))
+
+    assert metrics["output"] == pytest.approx(reference(lambda b: model(b["image"])), nan_ok=True)
     if not with_cgm:
         assert set(metrics) == {"output"} and len(tiles) == 0
         return
-    assert metrics["before_gate"] == pytest.approx(reference(lambda x: model.base(x)[0]), nan_ok=True)
+    assert set(metrics) == {"output", "before_gate", "gate_open_on_positive_tiles"}
+    assert metrics["before_gate"] == pytest.approx(reference(lambda b: model.base(b["image"])[0]), nan_ok=True)
+    assert metrics["gate_open_on_positive_tiles"] == pytest.approx(reference(opened), nan_ok=True)
+    auc = {k: m["val_realistic_pr_auc_geomean"] for k, m in metrics.items()}
+    assert len(set(auc.values())) == 3                     # the three readings differ on these tiles
     with torch.no_grad():
         z = torch.cat([model.base(batch["image"])[1] for batch in loader]).reshape(-1)
     assert tiles["tile_id"].tolist() == [t for batch in loader for t in batch["tile_id"]]
