@@ -102,19 +102,35 @@ bandwidth-bound. Each year also costs ≈ $210 to write 41.6 M per-tile COGs and
 imagery on Standard during the run ([gpu_operations.md](gpu_operations.md) §4.2). Read from
 Coldline instead, at an assumed ~5 GETs per tile, the imagery would cost ~$2.5k a year.
 
-**Training**, G4 Spot: an estimated $5–15 per locked-recipe run at D1.0's size (7.8–9.3 h per
-run on the 8×A100 node, at ~12 min/epoch on a 12-vCPU share), about double at 2× tiles. The
-G4 benchmark of 2026-12-27 (g4-standard-48, image `rts-train:v3`, D1.0, batch 32, bf16)
-measured only the first stage of the schedule, with the backbone frozen and one negative per
-positive: 31–35 s per epoch at 8 workers, 34–36 s at 40, and a `gpu_mem_peak_gb` of 11.8 out
-of 96 GB. The time and the cost of a full run come from the first full runs
-([gpu_operations.md](gpu_operations.md) §3.4) and replace the estimate.
+**Training**, G4 Spot, measured on the first full run of the stack (`cgm_max_seed42`,
+2026-12-28: g4-standard-48 with one RTX PRO 6000, image `rts-train:v3`, D1.0 with 17,951 train
+tiles, batch 32, bf16, 8 workers; the GPU was 98–99 % busy). An epoch is one pass over the
+positive tiles, so its time follows the batch split of the curriculum stage
+(`BalancedBatchSampler` in `data/sampler.py` puts `32 // (1 + ratio)` positives in a batch):
+
+| epochs | stage | positives + negatives per batch | s per epoch | `gpu_mem_peak_gb` |
+|---|---|---|---:|---:|
+| 1–10 | backbone frozen, 1:1 | 16 + 16 | 31 | 11.8–11.9 |
+| 11–30 | 1:5 | 5 + 27 | 154 | 38.6 |
+| 31–100 | 1:10 and 1:15 | 2 + 30 | 384.5 | 38.6 |
+
+The 1:10 and the 1:15 stage give the same split at batch 32, so they take the same time. One
+validation with its checkpoints adds about 35 s every 5 epochs. The run stopped at epoch 65
+after 4.81 h, which is $5.3 at the Spot price of 2026-12-27 ($1.11 an hour). The first ten
+epochs of the control (`aug_trivialaugment_deploy_g4_seed42`) took the same 31 s. From these
+stage times a run that stops at epoch 85 takes 7.0 h ($7.7) and one that stops at epoch 100
+takes 8.6 h ($9.5); these two are computed, and the first control run to finish replaces
+them. From epoch 101 the schedule is 1:20, which leaves one positive in a batch and so twice
+the batches; no run on G4 has reached it. `nvidia-smi` showed 40.9 GB in use while the
+backbone trained, so a 40 GB card is at its limit for this recipe. At 2× the tiles a run
+costs about double. The benchmark of 2026-12-27 compared 8 and 40 workers on the first stage
+only (31–35 s against 34–36 s per epoch), so the configs keep 8.
 
 **Six months, all six interannual years plus ≤ 30 training runs: ≈ $13–22k** — $4.4k fixed,
 $8–16k inference, ≤ $1k training. The largest lever still open is the inference GPU, chosen at
 the 2019 launch.
 
-*Measured numbers to add here as they land:* G4 time and $ per full run; the inference pilot's
+*Measured numbers to add here as they land:* G4 time and $ of a full control run; the inference pilot's
 tiles/s per GPU; `tile_grid`, `shard`, merge and vectorize wallclock and memory on `rts-cpu`.
 
 ## 3. Cost & quota — PDG era (history)
