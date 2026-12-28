@@ -350,6 +350,7 @@ for `control` (351 thresholds: the grid, and 99 for each of three runs) and 10 m
 in `arm` (99). On the full grid one threshold took 8 s on average next to a run that trains
 (§8.3). A threshold of the grid counts objects at six min blobs and one of a run at one, so the
 8 s give upper figures: 50 min for `control` on three seeds and 14 min for each run in `arm`.
+`control` on the three seeds then took 51 min (§8.3).
 
 **Still open from the data side (asked 2026-11-18):** how to treat `rts` outlines as positives (model-drawn
 0.30 contours: hand refine, or boundary-ignore ring); whether to cap or balance hard negatives by scene type;
@@ -549,5 +550,39 @@ grid could give another point. The grid is the default one of
 The trial took 21 min for 153 thresholds (the 54 of the grid, which are 18 thresholds at 3 closing
 radii, and the 99 of one run), 8 s each on average, on one CPU core next to a run that trains.
 
-**σ_ctrl.** The three seeds of the control are scored. `control` runs on them next, and its
-table and σ_ctrl are written here and committed before any `cgm` run is scored.
+**The control on three seeds.** `control` ran on the three seeds on 2026-12-28 and took 51 min.
+It gives the same point as the trial. Each run is read at the highest threshold at which its object
+recall is at least *R* = 0.6694, at min blob 80 px and closing radius 2:
+
+| run | threshold | objects found, of 121 | FP objects | FP objects per 1,000 tiles | E2 AUROC, Canadian Low Arctic tundra | E2 AUROC, pairs from the same region | best smoothed PR-AUC |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `ctrl42` | 0.40 | 81 | 94 | 43.70 | 0.8215 | 0.8194 | 0.9134 |
+| `ctrl43` | 0.41 | 81 | 99 | 46.03 | 0.7828 | 0.7799 | 0.9128 |
+| `ctrl44` | 0.46 | 83 | 62 | 28.82 | 0.8461 | 0.8419 | 0.9102 |
+
+**σ_ctrl** (n − 1 over the three seeds) is 9.33 FP objects per 1,000 tiles, which is 20 objects
+on the 2,151 tiles, and 0.0319 in E2 AUROC. The three seeds span 37 FP objects and 0.063 in E2
+AUROC.
+
+**The screen targets**, by §6, for a `cgm` run at seed 42 against `ctrl42`:
+
+- E2 AUROC at least 0.0260 above 0.8215, so at least 0.8475. The 0.0260 is
+  0.5 × max(0.02, 2 × √(2/3) × 0.0319).
+- FP objects per 1,000 tiles at least 9.33 below 43.70, so at most 73 FP objects.
+
+The E2 AUROC of the control in each val region:
+
+| val region | `rts` | `false` | `ctrl42` | `ctrl43` | `ctrl44` |
+|---|---:|---:|---:|---:|---:|
+| Canadian Low Arctic tundra | 857 | 561 | 0.8215 | 0.7828 | 0.8461 |
+| Northeast Siberian coastal tundra | 55 | 157 | 0.6973 | 0.6083 | 0.6316 |
+| Beringia lowland tundra | 11 | 37 | 0.7776 | 0.8292 | 0.6966 |
+| Interior Alaska–Yukon lowland taiga | 5 | 232 | 0.8996 | 0.8940 | 0.7647 |
+| Novosibirsk Islands Arctic desert | 3 | 132 | 0.6881 | 0.5745 | 0.6679 |
+| pairs from the same region | | | 0.8194 | 0.7799 | 0.8419 |
+| all polygons, pooled | 931 | 1,119 | 0.7949 | 0.7871 | 0.8083 |
+
+For reference, the `max_prob` of the 2025 map on the same polygons has an AUROC of 0.8472 in
+Canadian Low Arctic tundra and 0.8444 over pairs from the same region.
+
+This block was committed before any `cgm` run was scored.

@@ -243,7 +243,10 @@ minute later found none. When the configs of two waves are ready, put them in on
      roots, the tile allowlist), or they act only on a resume. A read of their diff found none
      that changes this recipe.
    - *What differs.* The GPU, and PyTorch: 2.8 in `rts-train:v3`, 2.4 on the old node.
-     `segmentation-models-pytorch`, `timm`, `albumentations` and `numpy` have the same versions.
+     `segmentation-models-pytorch`, `timm`, `albumentations`, `numpy` and `scipy` have the same
+     versions. `torchvision` and Pillow differ too, but no module of the data path, the model,
+     the loss or the training loop imports them: the augmentation (`data/transforms.py`) uses
+     `albumentations`, `numpy` and `scipy`.
 
 ### 3.5 Harvest
 
