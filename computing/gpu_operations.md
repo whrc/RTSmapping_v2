@@ -253,9 +253,12 @@ minute later found none. When the configs of two waves are ready, put them in on
 On `ARCHITECTURE`, copy the run summaries down and run the usual ritual (`CLAUDE.md`):
 
 ```powershell
-gcloud storage rsync -r gs://rts-arctic-us/runs/D1.0/runs E:\rts_runs\D1.0
+gcloud storage rsync -r --exclude=".*checkpoints/.*" gs://rts-arctic-us/runs/D1.0/runs E:\rts_runs\D1.0
 python scripts/sync_experiments.py --runs-dir E:\rts_runs\D1.0
 ```
+
+The `--exclude` leaves the checkpoints in the archive. An archived run is 1.65 GB, and all but
+10 MB of it is checkpoints, which the harvest does not read.
 
 ### 3.6 A one-off job in the training image
 
