@@ -347,7 +347,9 @@ wave. `score` took about 30 s a run for E1 and about 2 min for the 2,050 E2 poly
 polygon had imagery. `control` and `arm` use no GPU and one CPU core: they count objects at each
 threshold. On a small trial grid one threshold took about 5 s, which gives an estimate of 30 min
 for `control` (351 thresholds: the grid, and 99 for each of three runs) and 10 min for each run
-in `arm` (99). The full grid was not timed.
+in `arm` (99). On the full grid one threshold took 8 s on average next to a run that trains
+(§8.3). A threshold of the grid counts objects at six min blobs and one of a run at one, so the
+8 s give upper figures: 50 min for `control` on three seeds and 14 min for each run in `arm`.
 
 **Still open from the data side (asked 2026-11-18):** how to treat `rts` outlines as positives (model-drawn
 0.30 contours: hand refine, or boundary-ignore ring); whether to cap or balance hard negatives by scene type;
@@ -476,10 +478,11 @@ For a run without the gate it gives only the metrics of its output. They must eq
 log shows at the epoch of its best checkpoint, which the command prints. That checks the command on
 the stack before it reads a `cgm` checkpoint.
 
-The command passed this check on 2026-12-28, on the control at seed 42 (commit `764c550`). The best
-checkpoint of that run is the one of epoch 35. Its PR-AUC (0.9085), the PR-AUC at 5, 10 and 20
-negative tiles for each positive tile, the pixel IoU and the object precision, recall and F1 all
-equal the values that the run logged at epoch 35, to five decimals.
+The command passed this check on 2026-12-28, on the control at seed 42, at commit `764c550` and
+again at `7063aee`, which has the change described below. The best checkpoint of that run is the
+one of epoch 35. Its PR-AUC (0.9085), the PR-AUC at 5, 10 and 20 negative tiles for each positive
+tile, the pixel IoU and the object precision, recall and F1 all equal the values that the run
+logged at epoch 35, to five decimals.
 
 One forward pass of the best checkpoint of `cgm_max` over the Val-Realistic tiles gives, for each
 tile, the gate value σ(z), and for each pixel the gated probability and the dense probability
@@ -521,11 +524,28 @@ which changes the design of §5. Either follow-up is a new run and is not part o
 
 ### 8.3 Scoring (§7 steps 4 and 5)
 
-Every run is scored at commit `764c550`, on `rts-train`, next to the run that trains.
+Every run is scored on `rts-train`, next to the run that trains. The scoring commit is `7063aee`.
+The control at seed 42 was scored at `764c550`; between the two commits only the `gate` command
+changed.
 
 | run | scored | E1 tiles | E2 polygons | with no imagery |
 |---|---|---:|---:|---:|
 | `ctrl42` (`aug_trivialaugment_deploy_g4_seed42`) | 2026-12-28 | 2,151 | 2,050 | 0 |
 
-The control at seeds 43 and 44 is scored when those runs finish. Then `control` gives the control's
-point and σ_ctrl, which are written here and committed before any `cgm` run is scored.
+**The control's point.** §6 reads it from the control at seed 42 alone, so it does not wait for the
+other seeds. A trial of `control` with that one run, on the full grid, gave it on 2026-12-28:
+threshold 0.40, min blob 80 px, closing radius 2. There the control at seed 42 finds 81 of the 121
+objects of at least 600 px, so the object recall *R* is 0.6694. It has 94 false-positive objects,
+which is 43.70 for each 1,000 tiles. Its pixel precision is 0.9289 and its object F1 0.5473. Its
+E2 AUROC is 0.8215 in Canadian Low Arctic tundra and 0.8194 over pairs from the same region.
+
+The min blob and the closing radius of the point are the largest values of the grid, so a wider
+grid could give another point. The grid is the default one of
+`scripts/tune_object_operating_point.py` and was fixed in §6 before any run, so it stays.
+
+The trial took 21 min for 153 thresholds (the 54 of the grid, which are 18 thresholds at 3 closing
+radii, and the 99 of one run), 8 s each on average, on one CPU core next to a run that trains.
+
+**σ_ctrl** needs the control at seeds 43 and 44. They are scored when those runs finish. Then
+`control` runs on the three seeds, and its table and σ_ctrl are written here and committed before
+any `cgm` run is scored.
