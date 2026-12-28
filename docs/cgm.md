@@ -7,7 +7,8 @@ here. Whether `cgm` is adopted is decided by the criteria in §6, on whatever da
 It gets a model id (`versions.yaml`) only if it becomes a deployment candidate.
 
 **Status (2026-12-28): IN TEST ON D1.0, NO VERDICT YET.** Code is on `main` (§5). The wave of §7 trains
-on the G4 stack: `cgm_max_seed42` is finished, the three control runs and `cgm_avg_seed42` follow.
+on the G4 stack: `cgm_max_seed42` and the control at seed 42 are finished; the control at seeds 43 and
+44 and `cgm_avg_seed42` follow.
 So far: the PR-AUC of `cgm_max_seed42` is 0.07 below the control's at the same seed, which is too far
 for the lock. The screen (E1 FP objects, E2) is not read yet. The details are in §8.
 (The work was done on the branch `v3-cgm`, now merged and deleted; "v3" meant nothing under the version
@@ -373,12 +374,13 @@ PR-AUC is 0.8403, at epoch 40.
 |---|---|
 | `train_tile_loss` falls | yes: 1.04 at epoch 1, 0.028 at epoch 30, 0.006 at epoch 60 |
 | `val_tile_loss` is finite | yes, but it rises again after epoch 40 (table below) |
-| `val_realistic_pr_auc_geomean` is in the control's range | **no**: its best smoothed value is 0.8403. The control on G4 has reached 0.9134 by epoch 40 of its run, and the three seeds of M1.0 on the old node ended at 0.9167, 0.9216 and 0.9270 |
+| `val_realistic_pr_auc_geomean` is in the control's range | **no**: its best smoothed value is 0.8403. The control at the same seed on G4 ended at 0.9134, and the three seeds of M1.0 on the old node ended at 0.9167, 0.9216 and 0.9270 |
 
 **The gap is `cgm`'s, not the G4 stack's.** The first control run of this wave,
-`aug_trivialaugment_deploy_g4_seed42`, has the same stack, data and seed, and no gate. When this was
-written (2026-12-28, 06:45 UTC) it had passed its validation at epoch 40. From epoch 15 it is 0.06 to
-0.12 above `cgm_max` at every validation.
+`aug_trivialaugment_deploy_g4_seed42`, has the same stack, data and seed, and no gate. It finished on
+2026-12-28 after 4.23 h. It stopped at epoch 60, and its best smoothed PR-AUC is 0.9134, at epoch 35.
+From epoch 15 to epoch 55 it is 0.05 to 0.12 above `cgm_max` at every validation, and at epoch 60 it
+is 0.22 above.
 
 | epoch | `cgm_max` PR-AUC | control seed 42 (G4) PR-AUC | M1.0, three seeds (old node) PR-AUC | `cgm_max` tile loss, train | `cgm_max` tile loss, validation |
 |---:|---:|---:|---:|---:|---:|
@@ -390,23 +392,25 @@ written (2026-12-28, 06:45 UTC) it had passed its validation at epoch 40. From e
 | 30 | 0.8321 | 0.9159 | 0.9199–0.9206 | 0.028 | 0.032 |
 | 35 | 0.8534 | 0.9085 | 0.9226–0.9306 | 0.013 | 0.042 |
 | 40 | 0.8355 | 0.8989 | 0.9161–0.9302 | 0.012 | 0.032 |
-| 45 | 0.8220 | | 0.9020–0.9189 | 0.009 | 0.055 |
-| 50 | 0.8300 | | 0.8831–0.9162 | 0.007 | 0.068 |
-| 55 | 0.8170 | | 0.8885–0.9208 | 0.007 | 0.080 |
-| 60 | 0.6459 | | 0.8575–0.9108 | 0.006 | 0.106 |
-| 65 | 0.6849 | | 0.9068 (seed 44 only) | 0.008 | 0.114 |
+| 45 | 0.8220 | 0.8752 | 0.9020–0.9189 | 0.009 | 0.055 |
+| 50 | 0.8300 | 0.8973 | 0.8831–0.9162 | 0.007 | 0.068 |
+| 55 | 0.8170 | 0.8833 | 0.8885–0.9208 | 0.007 | 0.080 |
+| 60 | 0.6459 | 0.8638 | 0.8575–0.9108 | 0.006 | 0.106 |
+| 65 | 0.6849 | stopped at 60 | 0.9068 (seed 44 only) | 0.008 | 0.114 |
 
 The backbone is frozen up to epoch 10. PR-AUC is the value of one validation; the early stop reads
 its mean over three validations (the smoothed PR-AUC). The M1.0 column is from the training logs of
 `aug_trivialaugment_deploy`, `_seed43` and `_seed44` in `gs://rts-arctic-us/RTS_MODEL_V2/runs/`.
 Those three runs stopped at epochs 60, 60 and 65.
 
-**Does the control on G4 repeat M1.0?** One run at epoch 40 does not settle it. Up to epoch 30 the
-control is inside the range of the three M1.0 seeds or within 0.012 of it. At epochs 35 and 40 it is
-0.014 and 0.017 below the lowest M1.0 seed. Its smoothed PR-AUC there is 0.9134 and 0.9078, against
-0.9166–0.9216 and 0.9198–0.9270 for M1.0. In the M1.0 runs one validation differs from the next by up
-to 0.036 after epoch 40. The re-baseline (`computing/gpu_operations.md` §3.4) is read on the best
-smoothed PR-AUC of the three control runs when they have finished, as fixed.
+**Does the control on G4 repeat M1.0?** One run does not settle it. Its best smoothed PR-AUC is
+0.9134. That is 0.003 below M1.0 at the same seed (0.9167) and 0.008 below the mean of the three M1.0
+seeds (0.9218), whose standard deviation is 0.004. In single validations the control is inside the
+range of the three M1.0 seeds, or within 0.012 of it, up to epoch 30 and at epochs 50 and 60. At
+epochs 35, 40, 45 and 55 it is below the lowest M1.0 seed, by 0.014, 0.017, 0.027 and 0.005. In the
+M1.0 runs one validation differs from the next by up to 0.036 after epoch 40. The re-baseline
+(`computing/gpu_operations.md` §3.4) is read on the best smoothed PR-AUC of the three control runs
+when they have finished, as fixed.
 
 What the validations of `cgm_max` show:
 
@@ -450,7 +454,7 @@ What the control adds at the same epochs:
 
 **What it means for §6.** The screen is not changed by this check: it is read on E1 FP objects and on
 E2 AUROC, as fixed. The lock also asks for an E1 PR-AUC no more than 0.01 below the control's. At the
-same seed the control's best smoothed PR-AUC so far is 0.9134, which is 0.073 above the 0.8403 of
+same seed the control's best smoothed PR-AUC is 0.9134, which is 0.073 above the 0.8403 of
 `cgm_max`, and the standard deviation over the three seeds of M1.0 is 0.004. So `cgm` with max pooling,
 trained this way, cannot reach the lock, whatever the screen shows. The screen still says whether the
 gate removes false positive objects at all, which decides whether another way to train it is worth a
