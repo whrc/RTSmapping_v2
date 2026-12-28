@@ -309,6 +309,43 @@ to the user, who decides.
    §6. Record the result under family E in `docs/experiment_ledger.md` and run the update ritual
    (`CLAUDE.md`).
 
+**Steps 4 and 5 on `rts-train`.** `score` needs a finished run (it reads the run's
+`run_summary.json`), the GPU, the Val-Realistic tiles and the 2025 imagery. So it runs on the
+training VM, through [`computing/run_in_train_image.sh`](../computing/run_in_train_image.sh)
+([gpu_operations.md](../computing/gpu_operations.md) §3.6), and it can run while the wave still
+trains. The training image has no `gcloud`, so three files go onto the VM's disk first: the E2
+polygons, and the two imagery indexes that the mining config names (`imagery.quad_index` and
+`imagery.s2_index`; `configs/mining/2025q3_south.yaml` for the 2025 South map). `score` looks
+for each index under `<dir>/cache/<its URI without gs://>`.
+
+```bash
+# on the VM, once per data version
+D=/mnt/outputs/D1.0/cgm_eval
+sudo mkdir -p $D && sudo gcloud storage cp gs://rts-arctic-us/runs/D1.0/cgm_eval/e2_polygons.gpkg $D/
+for uri in <imagery.quad_index> <imagery.s2_index>; do          # a Requester Pays bucket
+  sudo mkdir -p $(dirname $D/cache/${uri#gs://})
+  sudo gcloud storage cp --billing-project abruptthawmapping $uri $D/cache/${uri#gs://}
+done
+
+# <sha> is the commit whose eval_cgm.py scores; every step writes into --dir
+E="--polygons /outputs/D1.0/cgm_eval/e2_polygons.gpkg --dir /outputs/D1.0/cgm_eval"
+R=/outputs/D1.0/runs
+bash run_in_train_image.sh <sha> python scripts/eval_cgm.py score $E \
+    --run ctrl42=$R/aug_trivialaugment_deploy_g4_seed42 --run ctrl43=... --run ctrl44=...
+bash run_in_train_image.sh <sha> python scripts/eval_cgm.py control $E --runs ctrl42 ctrl43 ctrl44
+# after the control's point and sigma are committed:
+bash run_in_train_image.sh <sha> python scripts/eval_cgm.py score $E --run cgm_max=$R/cgm_max_seed42
+bash run_in_train_image.sh <sha> python scripts/eval_cgm.py arm $E --runs cgm_max
+```
+
+The three commands were tried on 2026-12-28 on the two benchmark runs of the G4 stack (two-epoch
+models of the control's recipe, so no `cgm` score was read), next to the first `cgm` run of the
+wave. `score` took about 30 s a run for E1 and about 2 min for the 2,050 E2 polygons, and every
+polygon had imagery. `control` and `arm` use no GPU and one CPU core: they count objects at each
+threshold. On a small trial grid one threshold took about 5 s, which gives an estimate of 30 min
+for `control` (351 thresholds: the grid, and 99 for each of three runs) and 10 min for each run
+in `arm` (99). The full grid was not timed.
+
 **Still open from the data side (asked 2026-11-18):** how to treat `rts` outlines as positives (model-drawn
 0.30 contours: hand refine, or boundary-ignore ring); whether to cap or balance hard negatives by scene type;
 whether the 652 polygons from regions in no split may be used for training. These belong to the data

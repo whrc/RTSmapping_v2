@@ -1557,7 +1557,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 7. **Malformed metadata** — missing column, bad `TrainClass`, duplicate `Tile_id`. `load_metadata()` has the guards but they're not exercised.
 8. **Object-scorecard real-data execution (Tier 2)** — `test_object_scorecard.py` covers all report-only *logic* on synthetic arrays, but the GPU/real-data runs are not in pytest: (a) `score_insample_train.py` `_build_cache` (ensemble inference over the train sample → `*_probs.npz`) is exercised only on the L4 VM; (b) `probe_change_signal.py` needs an L4-built `*_change.npz` (|ΔNDVI| over the 2024−2023 train year-pair for the val tiles) — its construction is imagery-layout-dependent and not yet written; (c) parity of the scorecard's aggregate against the frozen Finding-K numbers is a Tier-2 check on the real val/test caches.
 9. **Job-machine shell scripts** — `computing/create_train_vm.sh`, `train_vm_startup.sh`,
-   `train_wave.sh`, `create_inference_fleet.sh` and the resume/archive branches of
+   `train_wave.sh`, `run_in_train_image.sh`, `create_inference_fleet.sh` and the resume/archive branches of
    `scripts/run_gpu_pool.sh` have no tests; they are syntax-checked (`bash -n`) and verified by the
    live drills in `computing/gpu_operations.md` (preemption, wave end, a 1-VM MIG on a scratch base).
    `gpu_watcher.py`'s `gcloud`/GCS layer is likewise covered only by read-only live runs.

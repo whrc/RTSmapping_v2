@@ -203,6 +203,22 @@ gcloud storage rsync -r gs://rts-arctic-us/runs/D1.0/runs E:\rts_runs\D1.0
 python scripts/sync_experiments.py --runs-dir E:\rts_runs\D1.0
 ```
 
+### 3.6 A one-off job in the training image
+
+A job that needs the GPU and the training data but is not a training run (scoring, calibration,
+a check) runs on the VM through [`run_in_train_image.sh`](run_in_train_image.sh):
+
+```bash
+bash run_in_train_image.sh <sha> python scripts/eval_cgm.py score ...
+```
+
+The command runs in the training image with the mounts of a training run, in a checkout of
+`<sha>` that belongs to the script. The wave's checkout is not touched, so the job may use
+newer code than the wave. The job can run next to a wave: it shares GPU 0 with the run that
+trains there, and that run is slower while the job works. A wave powers the VM off when its
+last run ends, so a job on that last run needs the VM started by hand (§2: `watcher=off`
+first, and clear it afterwards).
+
 ---
 
 ## 4. Inference fleets — `rts-infer-<year>`
