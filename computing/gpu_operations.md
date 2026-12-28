@@ -194,21 +194,40 @@ minute later found none. When the configs of two waves are ready, put them in on
    the stack change from the coming data change; the new data's own baseline then runs on the
    same stack.
 
-   **State on 2026-12-28: two of the three runs are finished.** The rule is read when the third
-   has finished. The mean passes if it is at least 0.9106, which needs 0.9056 from seed 44.
+   **Result on 2026-12-28: pass, by 0.0015.** The mean of the three G4 runs is 0.9121, which is
+   0.0097 below M1.0's 0.9218 and inside G.
 
    | seed | G4: best smoothed PR-AUC | G4: stopped at epoch | M1.0 on the old node: best smoothed PR-AUC | G4 minus M1.0 |
    |---:|---:|---:|---:|---:|
    | 42 | 0.9134 | 60 | 0.9167 | −0.0033 |
    | 43 | 0.9128 | 60 | 0.9216 | −0.0088 |
-   | 44 | trains | | 0.9270 | |
+   | 44 | 0.9102 | 60 | 0.9270 | −0.0168 |
+   | mean | 0.9121 | | 0.9218 | −0.0097 |
 
-   Both G4 runs are below M1.0 at the same seed. Up to epoch 30 their validations are inside
-   the range of the three M1.0 runs, or within 0.012 of it. From epoch 30 to epoch 35 the PR-AUC
-   rises in all three M1.0 runs, by 0.002 to 0.010, and falls in both G4 runs, by 0.007 and
-   0.006. At epochs 35 and 40 both G4 runs are 0.009 to 0.017 below the lowest M1.0 run. That
-   does not yet show that the stack makes a difference: if it made none, the two lowest of five
-   runs would both be G4 runs in one case out of ten.
+   **The G4 stack trains this recipe about 0.010 lower than the old node did.** The pass says
+   that this is inside the tolerance that was fixed before the runs. It does not say that the
+   two stacks are equal. Each of the three G4 runs is below each of the three M1.0 runs, and if
+   the stack made no difference, that order would occur in one case out of twenty. The three G4
+   runs lie within 0.0032 of each other, and the three M1.0 runs within 0.0103.
+
+   The difference first shows at the validation of epoch 35. That is the first validation after
+   epoch 31, where the schedule goes from 5 to 10 negative tiles for each positive tile, so that
+   a batch of 32 has 2 positive tiles and no longer 5. Up to epoch 30 the G4 runs are not lower:
+   the mean of their three validations is 0.010 and 0.038 above that of the M1.0 runs at epochs
+   5 and 10, and within 0.004 of it from epoch 15 to epoch 30. From epoch 30 to epoch 35 the
+   PR-AUC rises in all three M1.0 runs, by 0.002 to 0.010, and falls in all three G4 runs, by
+   0.006 to 0.011. At epoch 35 each G4 run is 0.009 to 0.016 below the lowest M1.0 run. From
+   epoch 35 to epoch 60 the mean of the G4 runs is 0.004 to 0.027 below that of the M1.0 runs.
+   Whether the stage with 2 positive tiles in a batch is the cause is not tested.
+
+   `best_smoothed` rises only on a gain of at least 0.005 (the `min_delta` of the early stop),
+   so it is not always the highest smoothed value of a run. Read by the highest smoothed value,
+   the runs are 0.9134, 0.9128 and 0.9144 on G4 and 0.9198, 0.9238 and 0.9270 for M1.0, and the
+   two means differ by 0.0100. So the difference does not come from that rule.
+
+   **What follows.** A result of the G4 stack is compared with these three runs (mean 0.9121),
+   and not with M1.0's 0.9218. The cause of the difference is not known. What was checked is
+   below. Finding the cause needs training runs, and none is planned.
 
    What was checked on 2026-12-28:
 

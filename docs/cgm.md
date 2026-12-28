@@ -7,8 +7,8 @@ here. Whether `cgm` is adopted is decided by the criteria in §6, on whatever da
 It gets a model id (`versions.yaml`) only if it becomes a deployment candidate.
 
 **Status (2026-12-28): IN TEST ON D1.0, NO VERDICT YET.** Code is on `main` (§5). The wave of §7 trains
-on the G4 stack: `cgm_max_seed42` and the control at seeds 42 and 43 are finished; the control at
-seed 44 and `cgm_avg_seed42` follow.
+on the G4 stack: `cgm_max_seed42` and the three control runs are finished, and `cgm_avg_seed42`
+trains. The control passed the re-baseline of the stack (§8.1).
 So far: the PR-AUC of `cgm_max_seed42` is 0.07 below the control's at the same seed, which is too far
 for the lock. The screen (E1 FP objects, E2) is not read yet. The details are in §8.
 (The work was done on the branch `v3-cgm`, now merged and deleted; "v3" meant nothing under the version
@@ -406,12 +406,14 @@ its mean over three validations (the smoothed PR-AUC). The M1.0 column is from t
 Those three runs stopped at epochs 60, 60 and 65.
 
 **Does the control on G4 repeat M1.0?** That question is the re-baseline of the G4 stack. Its
-rule, its state and what was checked are in
-[`computing/gpu_operations.md`](../computing/gpu_operations.md) §3.4. In short, on 2026-12-28: the
-control at seeds 42 and 43 ended at 0.9134 and 0.9128, which is 0.003 and 0.009 below M1.0 at the
-same seeds, and the rule is read when the control at seed 44 has finished. The same weights give
-the same PR-AUC on both stacks, so the difference comes from the training. It does not enter the
-comparison of `cgm` with the control, because both train on the G4 stack.
+rule, its result and what was checked are in
+[`computing/gpu_operations.md`](../computing/gpu_operations.md) §3.4. In short: the rule passed on
+2026-12-28, so the `cgm` scores may be read (§6). The three control runs ended at 0.9134, 0.9128
+and 0.9102. Their mean, 0.9121, is 0.0097 below M1.0's 0.9218, and the rule allows 0.0112. Each of
+the three is below each M1.0 run, so the G4 stack trains this recipe about 0.010 lower than the
+old node did. The same weights give the same PR-AUC on both stacks, so the difference comes from
+the training. It does not enter the comparison of `cgm` with the control, because both train on
+the G4 stack.
 
 What the validations of `cgm_max` show:
 
@@ -531,6 +533,7 @@ changed.
 |---|---|---:|---:|---:|
 | `ctrl42` (`aug_trivialaugment_deploy_g4_seed42`) | 2026-12-28 | 2,151 | 2,050 | 0 |
 | `ctrl43` (`aug_trivialaugment_deploy_g4_seed43`) | 2026-12-28 | 2,151 | 2,050 | 0 |
+| `ctrl44` (`aug_trivialaugment_deploy_g4_seed44`) | 2026-12-28 | 2,151 | 2,050 | 0 |
 
 **The control's point.** §6 reads it from the control at seed 42 alone, so it does not wait for the
 other seeds. A trial of `control` with that one run, on the full grid, gave it on 2026-12-28:
@@ -546,6 +549,5 @@ grid could give another point. The grid is the default one of
 The trial took 21 min for 153 thresholds (the 54 of the grid, which are 18 thresholds at 3 closing
 radii, and the 99 of one run), 8 s each on average, on one CPU core next to a run that trains.
 
-**σ_ctrl** needs the control at seed 44 too. It is scored when that run finishes. Then
-`control` runs on the three seeds, and its table and σ_ctrl are written here and committed before
-any `cgm` run is scored.
+**σ_ctrl.** The three seeds of the control are scored. `control` runs on them next, and its
+table and σ_ctrl are written here and committed before any `cgm` run is scored.
