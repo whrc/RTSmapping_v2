@@ -936,3 +936,83 @@ user's decision, and no such run is part of this wave. Two designs fit what the 
    output is then trained as the control's is. The gate value can be read as a filter on the
    polygons, as in the table above, at a strength that is chosen after training. This changes the
    design of §5.
+
+### 8.5 Check: the `cgm` score in a filter on the map's polygons (planned 2026-12-29, before it is run)
+
+Design 2 of §8.4 keeps the gate value as a second output that a filter on the polygons can read.
+This check asks, with no training run, whether that design is worth one. It adds the polygon
+score of a `cgm` run to the free baseline of the embedding post-filter and reads the result by
+the rule of that test (`docs/embedding_postfilter.md` §5, PR #66). It runs on the PC and costs
+nothing.
+
+**What is already known.** The check is planned after §8.3 and §8.4 were read, so the single
+scores are known (the table "E2 read as a filter" of §8.4). What is not known is how a score does
+next to the free baseline, in a fitted filter, with an interval. The rule below is written and
+committed before that is run.
+
+**Polygons.** The 2,050 E2 polygons of §8.3: 931 real and 1,119 false, in 346 cells of 50 km.
+They are all polygons of the val regions with a firm verdict in the census snapshot of the
+embedding test (2026-12-27), and the two lists give each polygon the same verdict. The `cgm` runs
+and the control runs trained on the train regions only, so every score is for a region that its
+model did not train on.
+
+| region | polygons | real | false |
+|---|---:|---:|---:|
+| Canadian Low Arctic tundra | 1,418 | 857 | 561 |
+| Interior Alaska-Yukon lowland taiga (hard) | 237 | 5 | 232 |
+| Northeast Siberian coastal tundra | 212 | 55 | 157 |
+| Novosibirsk Islands Arctic desert (hard) | 135 | 3 | 132 |
+| Beringia lowland tundra | 48 | 11 | 37 |
+
+**The gate value was not saved for the polygons.** `score` keeps one number for each polygon:
+the highest probability of the model's output inside it. For a `cgm` run the output is the dense
+probability times the gate value. So a shut gate shows as a score near 0: on 2,037 of the 2,053
+negative val tiles the gate value is below 0.01, in both runs (counted from the `gate_<run>.csv`
+files of §8.2). The check reads the gate through that score. It cannot tell a polygon with a shut
+gate from one with an open gate and a dense probability near 0.
+
+**Filters.** Every filter is the model of the embedding test (standardise, then L2 logistic
+regression), fitted and scored by the functions of `scripts/eval_postfilter.py` with the settings
+of `configs/postfilter.yaml`: five folds by cells of 50 km, made on the 2,050 polygons; training
+polygons within 10 km of a test polygon dropped; one threshold for all polygons, set to keep 99 %
+of the real ones. A score enters as its logit, which is the scale of the model's output, after it
+is clipped to the range from 1e-6 to 1 - 1e-6.
+
+| filter | features | what it shows |
+|---|---|---|
+| F1 | the map's confidence and the polygon's shape (`F1` of the embedding test) | the free baseline |
+| F1 + control | F1 and the score of one control run; three filters, one per seed | what a second model with no gate adds |
+| F1 + `cgm` | F1 and the score of `cgm_max`, or of `cgm_avg` | what a model with a gate adds |
+| F1 + two controls | F1 and the scores of two control runs; three filters, one per pair | what two models with no gate add |
+| F1 + control + `cgm` | F1, one control run and one `cgm` run; three filters per `cgm` run | the stand-in for design 2: a dense score of a model with no gate, and the gate |
+
+**Rule.** Design 2 is worth a training run if one of the two `cgm` runs meets both:
+
+1. *Gain over the free baseline.* F1 + `cgm` has a precision at least 3 points above that of F1,
+   and the 95 % interval of the gain, from the bootstrap over cells, lies above 0. This is rule 1
+   of the embedding test.
+2. *The gain is the gate's.* A model with no gate also adds to F1, because it is a second opinion
+   on the polygon. In design 2 the gate belongs to the model that made the map, so that part of
+   the gain would not be there. What is left is read with one control score already in the
+   filter: the mean precision of the three F1 + control + `cgm` is at least 3 points above the
+   mean of the three F1 + two controls, the 95 % interval of that difference lies above 0, and
+   each of the three is above each of the other three. The last part keeps the result outside the
+   spread of the control's seeds (§8.3).
+
+*Equal treatment* is reported and is not tested: the two hard regions hold 8 real RTS. The report
+gives how many of the 8 each filter keeps, and the false polygons that it removes in the hard
+regions and in the other three.
+
+**Reported, deciding nothing:** the same figures at 98 % and 95 %; the AUROC over all polygons and
+over pairs from the same region; and one gradient-boosting run for F1, F1 + control and
+F1 + `cgm`, which shows whether a linear model misses a step in the score.
+
+**One second version, for robustness.** F1 fitted on 2,050 polygons may be a weaker baseline than
+F1 fitted on the whole census. So every filter is fitted once more with the six F1 features
+replaced by one: the F1 score of the embedding test, which was fitted on all regions and is out of
+fold for every polygon. If the two versions give different answers to the rule, the check is read
+as not settled.
+
+**What the check cannot show.** It is one seed of each `cgm` run. The gate of these runs was
+trained with the dense loss passing through it, and the gate of design 2 would not be. The
+polygons are those of the val regions only, and each fold is fitted on four fifths of them.
