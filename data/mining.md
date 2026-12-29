@@ -387,7 +387,7 @@ gcloud storage rsync --billing-project abruptthawmapping /outputs/mining/D4.0/ti
 gcloud storage rsync --billing-project abruptthawmapping /outputs/mining/D4.0/tile_review/outlines \
     gs://rts-arctic-usw1/<config tile_review.prefix>/outlines
 MINING_PREFIX=inference/2025q3_south/mining/D4.0/tile_review MINING_UNIT=tile \
-    MINING_VERDICTS=select,rework,drop "MINING_NAME=Tile review app" \
+    MINING_VERDICTS=select,rework,drop MINING_NAME="Tile review app" \
     MINING_CROPS=inference/2025q3_south/internal/tile_review_crops scripts/deploy_review_vm.sh
 #   the deploy resets the VM (both campaigns pause ~2 min) and replaces the per-polygon queue on :8080
 #   after a later --append: `docker restart rts-mining` on the VM (the app reads the manifest at start)
