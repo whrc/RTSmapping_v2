@@ -6,9 +6,11 @@ the block the model is the plain UNet++ and nothing changes. M1.0 (deployed) is 
 here. Whether `cgm` is adopted is decided by the criteria in §6, on whatever data version it is tested.
 It gets a model id (`versions.yaml`) only if it becomes a deployment candidate.
 
-**Status (2026-12-28): IN TEST ON D1.0. `cgm_max_seed42` DOES NOT PASS THE SCREEN; `cgm_avg_seed42`
-TRAINS.** Code is on `main` (§5). The wave of §7 trains on the G4 stack. The control passed the
-re-baseline of the stack (§8.1), and its three seeds are scored (§8.3).
+**Status (2026-12-29): IN TEST ON D1.0. `cgm_max_seed42` DOES NOT PASS THE SCREEN; `cgm_avg_seed42`
+IS TRAINED AND NOT SCORED YET.** Code is on `main` (§5). The wave of §7 trained on the G4 stack and
+ended on 2026-12-29. The control passed the re-baseline of the stack (§8.1), and its three seeds
+are scored (§8.3). `cgm_avg_seed42` ended at a PR-AUC of 0.8039, which is 0.110 below the control
+and too far for the lock (§8.1). Its scoring needs the VM, which waits for Spot capacity.
 `cgm_max_seed42` against the control at the same seed: 105 FP objects at matched recall against 94,
 where the screen asks for 73 or fewer; an E2 AUROC of 0.8396 against 0.8215, where the screen asks
 for 0.8475; a PR-AUC of 0.8403 against 0.9134, which is too far for the lock. The gate is shut on
@@ -469,6 +471,50 @@ trained this way, cannot reach the lock, whatever the screen shows. The screen s
 gate removes false positive objects at all, which decides whether another way to train it is worth a
 run.
 
+**`cgm_avg_seed42`** finished on 2026-12-29. It stopped at epoch 60. Its best smoothed PR-AUC is
+0.8039, at epoch 35. Its best checkpoint is the one of epoch 40: the smoothed PR-AUC there is
+0.8089, which is less than `min_delta` above 0.8039, so the early stop does not count it as a gain.
+
+| check | result |
+|---|---|
+| `train_tile_loss` falls | yes: 0.59 at epoch 1, 0.028 at epoch 30, 0.007 at epoch 60 |
+| `val_tile_loss` is finite | yes; it is lowest at epoch 30 (0.033) and rises to 0.072 at epoch 60 |
+| `val_realistic_pr_auc_geomean` is in the control's range | **no**: its best smoothed value is 0.8039, which is 0.110 below the control at the same seed (0.9134) and 0.036 below `cgm_max` |
+
+| epoch | `cgm_avg` PR-AUC | `cgm_max` PR-AUC | control seed 42 (G4) PR-AUC | `cgm_avg` tile loss, train | `cgm_avg` tile loss, validation |
+|---:|---:|---:|---:|---:|---:|
+| 5 | 0.4510 | 0.3422 | 0.4983 | 0.463 | 0.442 |
+| 10 | 0.5169 | 0.4909 | 0.5287 | 0.449 | 0.370 |
+| 15 | 0.6437 | 0.6169 | 0.7002 | 0.099 | 0.073 |
+| 20 | 0.7594 | 0.7582 | 0.8692 | 0.043 | 0.039 |
+| 25 | 0.7931 | 0.7936 | 0.9158 | 0.036 | 0.035 |
+| 30 | 0.8160 | 0.8321 | 0.9159 | 0.028 | 0.033 |
+| 35 | 0.8026 | 0.8534 | 0.9085 | 0.014 | 0.047 |
+| 40 | 0.8081 | 0.8355 | 0.8989 | 0.016 | 0.049 |
+| 45 | 0.6734 | 0.8220 | 0.8752 | 0.015 | 0.054 |
+| 50 | 0.6814 | 0.8300 | 0.8973 | 0.010 | 0.065 |
+| 55 | 0.7056 | 0.8170 | 0.8833 | 0.007 | 0.058 |
+| 60 | 0.7867 | 0.6459 | 0.8638 | 0.007 | 0.072 |
+
+The pattern of `cgm_max` repeats. The tile loss keeps falling on the training tiles. On the
+validation tiles it is 0.033 at epoch 30 and 0.047 to 0.072 at every later validation. From epoch
+40 the PR-AUC at 5, 10 and 20 negative tiles for each positive tile agree within 0.004. The PR-AUC falls by 0.13 from epoch 40 to epoch 45 and
+stays below its level of epoch 40 until the stop. At the same seed the control's best smoothed
+PR-AUC is 0.110 above that of `cgm_avg`, so `cgm` with average pooling, trained this way, cannot
+reach the lock either.
+
+**The run was preempted once.** The VM was preempted on 2026-12-28 at 20:43 UTC, during epoch 53.
+Spot had no capacity for 5 h, and the VM started again on 2026-12-29 at 01:46 UTC. The run resumed
+from the checkpoint of epoch 50, so epochs 51 and 52 ran twice. The early stop kept its state: the
+smoothed PR-AUC of epoch 55 (0.6868) is the mean of the validations of epochs 45, 50 and 55, and
+the count of validations without a gain went on from 3. The best checkpoint was written at epoch
+40, before the preemption, so the preemption did not touch the checkpoint that is scored. The
+epochs after the resume do not repeat the first session bit for bit: the training loss of epoch 51
+is 0.00180 in the first session and 0.00165 in the second. So an uninterrupted run could have
+stopped at another epoch. The smoothed PR-AUC after the resume is 0.69 and 0.72, far below the
+best. `training_duration_s` in `run_summary.json` counts the second session only (1.09 h). The two
+sessions together ran for 4.58 h.
+
 ### 8.2 Check of the two readings (planned 2026-12-28, before any `cgm` checkpoint is evaluated)
 
 The order of §7 does not change: this check runs only after the control's point and σ_ctrl are
@@ -662,6 +708,11 @@ The E2 AUROC of `cgm_max` in each val region, next to the control at the same se
 | Novosibirsk Islands Arctic desert | 3 | 132 | 0.6881 | 0.7096 |
 | pairs from the same region | | | 0.8194 | 0.8368 |
 | all polygons, pooled | 931 | 1,119 | 0.7949 | 0.8175 |
+
+**Checked by a second method (2026-12-28).** The objects of the four scored runs at their matched
+points were counted again, tile by tile, with `object_counts` (`posthoc_fp_split.py`, §8.4). The
+E2 AUROC of each run in each region was counted again over all pairs of a real and a false polygon
+(`check_e2_auroc.py`, next to the scores). Both give the figures of `control` and `arm`.
 
 **Equal-treatment report (§6).** The control keeps a polygon whose score reaches its threshold of
 0.40, and that keeps 885 of the 931 real polygons. `cgm_max` keeps 885 at a threshold of 0.274. Of

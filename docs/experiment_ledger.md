@@ -229,7 +229,8 @@ sign-flipped → rejected).
 | aug_trivialaugment_deploy_g4_seed42 | F | corrected | 0.9134 | done | locked recipe on the G4 stack: re-baseline of the stack and control of the `cgm` pair |
 | aug_trivialaugment_deploy_g4_seed43 | F | corrected | 0.9128 | done | seed-confirm |
 | aug_trivialaugment_deploy_g4_seed44 | F | corrected | 0.9102 | done | seed-confirm (3-seed mean 0.9121, σ=0.0017) |
-| cgm_max_seed42 | E | corrected | 0.8403 | done | `cgm` gate, max pooling: **FAILS the screen** (E1 FP objects 105 vs 94, E2 AUROC +0.018 < +0.026; PR-AUC −0.073 vs the G4 control at seed 42) |<!-- RUN-TABLE:END -->
+| cgm_max_seed42 | E | corrected | 0.8403 | done | `cgm` gate, max pooling: **FAILS the screen** (E1 FP objects 105 vs 94, E2 AUROC +0.018 < +0.026; PR-AUC −0.073 vs the G4 control at seed 42) |
+| cgm_avg_seed42 | E | corrected | 0.8039 | done | `cgm` gate, avg pooling: PR-AUC −0.110 vs the G4 control at seed 42; the screen is not read yet (scoring waits for Spot capacity) |<!-- RUN-TABLE:END -->
 
 ---
 
@@ -591,7 +592,7 @@ near the gate in either direction.
 > fair chance, and the capacity-null still holds — now on a referee-proof basis. DEPLOY EffB5 stands.**
 
 **E — `cgm` tile existence gate (BUILT 2026-11-20; D1.0 TEST 2026-12-28: `cgm_max` FAILS THE SCREEN,
-`cgm_avg` TRAINS).** A tile-level existence
+`cgm_avg` IS TRAINED AND NOT SCORED YET).** A tile-level existence
 head on the UNet++ encoder gates the dense output (`model.cgm`, default off), aimed at the 2025 census false
 positives rather than at PR-AUC. Each test is a pair (same data, recipe, seed and stack; only `model.cgm`
 differs). On D1.0 the control is the recipe of `aug_trivialaugment_deploy` trained again on the G4 stack
@@ -606,7 +607,9 @@ has 105 FP objects against the control's 94, where the screen asks for 73 or few
 shut on 16 of the 98 positive val tiles, and that is 83 % of the PR-AUC gap. Two readings were made after
 the scores were seen and are not part of the test: in E1 nearly every FP object of every run is on a
 positive tile, so E1 cannot show what a tile gate removes; and on the reviewed polygons of the 2025 map the
-gate is shut on 33 % of the false ones and on 1.6 % of the real ones. M1.0 continues unchanged.
+gate is shut on 33 % of the false ones and on 1.6 % of the real ones. `cgm_avg_seed42` ended at a PR-AUC
+of 0.8039, which is 0.110 below the control and too far for the lock; its screen is read once the VM can
+be started for the scoring. M1.0 continues unchanged.
 
 **F — Augmentation.** Not a plateau-breaker, but two cheap wins lock in: **drop RandomScale** (+0.016,
 3/3 seeds) and replace the hand-tuned color stack with **TrivialAugment** (3-seed mean 0.9218, 3/3 >
