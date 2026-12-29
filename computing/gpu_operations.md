@@ -72,6 +72,11 @@ gcloud compute instances add-metadata rts-train --zone <zone> --metadata watcher
 gcloud compute instances remove-metadata rts-train --zone <zone> --keys watcher
 ```
 
+While `watcher=off` is set, nothing stops the VM for you. So schedule a power-off on the VM itself
+as soon as it answers (`sudo shutdown -h +120`), before the work starts: a session that is lost
+then cannot leave the VM running. Stop the VM yourself when the work is done. This was used on
+2026-12-29 for the scoring of `cgm_avg_seed42` (27 min of VM time).
+
 **What a person or Claude Code reads first:**
 
 ```bash
@@ -452,7 +457,8 @@ helped. The capacity history of g4-standard-48 Spot in us-west1-b, read the same
 
 What the first full wave met (`w20261227-2004`, 2026-12-27 to 2026-12-29): 3.5 h with no capacity
 before its first start, one preemption after 21.1 h of running, and 5.1 h with no capacity after
-it. Of the 30.8 h from the launch to the end, the VM ran 22.3 h.
+it. Of the 30.8 h from the launch to the end, the VM ran 22.3 h. A start by hand right after the
+wave, for the scoring of its last run, waited another 1.8 h (81 failed starts).
 
 ---
 

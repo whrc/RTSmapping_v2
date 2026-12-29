@@ -136,7 +136,9 @@ runs ran for 4.23, 4.24, 4.24, 4.81 and 4.58 h. From the launch to the end the w
 because Spot had no G4 capacity for 3.5 h before the first start and for 5.1 h after a
 preemption ([gpu_operations.md](gpu_operations.md) §3.3 and §7). The scoring of the first four
 runs ([cgm.md](../docs/cgm.md) §8.3) ran on the same GPU while the fifth trained, so it added no
-VM time.
+VM time. The fifth run was scored after the wave, on the VM started by hand: 27 min of VM time,
+which is $0.5, after 1.8 h in which Spot again had no G4 capacity. With it the test took 22.7 h
+of VM time, about $25.
 
 **Six months, all six interannual years plus ≤ 30 training runs: ≈ $13–22k** — $4.4k fixed,
 $8–16k inference, ≤ $1k training. The largest lever still open is the inference GPU, chosen at
