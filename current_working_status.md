@@ -169,8 +169,12 @@ end (`computing/infrastructure.md` §3a).
 `cgm` on D1.0 (`docs/cgm.md` §8; ledger family E): neither `cgm_max_seed42` nor `cgm_avg_seed42`
 passes the screen, and both end far below the control in PR-AUC, so neither can reach the lock.
 The comparison of the four arms with the embedding post-filter is therefore not run. M1.0
-continues unchanged. Open: whether `cgm` gets another run, and in which design (`docs/cgm.md`
-§8.4).
+continues unchanged. A check with no training run (`docs/cgm.md` §8.5) then added the polygon
+score of each `cgm` run to the free baseline of the post-filter, on the 2,050 reviewed polygons of
+the val regions: with 99 % of the real polygons kept the precision rises by 5.5 and 8.4 points,
+where the score of a control run adds 0.2 to 1.9. By that check the design that keeps the gate
+value as a second output (`docs/cgm.md` §8.4) is worth a training run. Open: whether that run is
+made, which is the user's decision.
 
 **Compute after PDG — plan adopted 2026-11-19.** Runbook `computing/gpu_operations.md`; prices,
 quota and the cost model `computing/infrastructure.md` §3a/§5. Decisions (2026-11-18): no fixed

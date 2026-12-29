@@ -614,6 +614,15 @@ reviewed polygons of the 2025 map the gate is shut on 33 % (`cgm_max`) and 52 % 
 ones and on 1.6 % and 6.6 % of the real ones. M1.0 continues unchanged. The comparison of the four arms
 with the embedding post-filter is not run, because neither side has a part that passes.
 
+*Check after the test, 2026-12-29* ([cgm.md](cgm.md) §8.5; no training run, rule committed before it ran).
+The polygon score of each `cgm` run is added to the free baseline F1 of the embedding post-filter, on the
+2,050 reviewed polygons of the val regions. With 99 % of the real polygons kept, F1 has a precision of
+50.4 %; with the score of a control run it has 50.6 to 52.4 %; with the score of `cgm_max` 55.9 %
+(+5.5 points, interval +2.6 to +8.4) and with that of `cgm_avg` 58.8 % (+8.4, +4.4 to +11.6). Both meet
+the two parts of the rule, also by a second method with other folds. So the design that keeps the gate
+value as a second output is worth a training run by that check; the check starts none. Not shown: equal
+treatment (the hard val regions hold 8 real RTS), other seeds, and the gate value alone.
+
 **F — Augmentation.** Not a plateau-breaker, but two cheap wins lock in: **drop RandomScale** (+0.016,
 3/3 seeds) and replace the hand-tuned color stack with **TrivialAugment** (3-seed mean 0.9218, 3/3 >
 deploy; Δ+0.0095 just under G but locked by judgment — a parameter-free auto-policy that's lighter and

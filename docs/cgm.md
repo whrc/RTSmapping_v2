@@ -17,7 +17,11 @@ against 0.9134, which is too far for the lock. The gate is shut on 16 and on 27 
 validation tiles, and that is 83 % and 69 % of the PR-AUC gap (§8.2). Read after the scores were
 seen (§8.4): in E1 nearly every FP object of every run is on a positive tile, so E1 cannot show
 what a tile gate removes; on the map's polygons the gate is shut on 33 % and 52 % of the false
-ones and on 1.6 % and 6.6 % of the real ones. M1.0 continues unchanged. The details are in §8.
+ones and on 1.6 % and 6.6 % of the real ones. A check after the test (§8.5) adds the polygon
+score of each `cgm` run to the free baseline of the embedding post-filter. With 99 % of the real
+polygons kept, the precision rises by 5.5 and 8.4 points, and the score of a control run adds
+0.2 to 1.9. So by that check the design that keeps the gate value as a second output (§8.4) is
+worth a training run. M1.0 continues unchanged. The details are in §8.
 (The work was done on the branch `v3-cgm`, now merged and deleted; "v3" meant nothing under the version
 scheme, so the name was dropped.)
 
@@ -937,7 +941,9 @@ user's decision, and no such run is part of this wave. Two designs fit what the 
    polygons, as in the table above, at a strength that is chosen after training. This changes the
    design of §5.
 
-### 8.5 Check: the `cgm` score in a filter on the map's polygons (planned 2026-12-29, before it is run)
+§8.5 checks design 2 on the scores of this test, with no training run.
+
+### 8.5 Check: the `cgm` score in a filter on the map's polygons (2026-12-29; the rule was committed before the check ran)
 
 Design 2 of §8.4 keeps the gate value as a second output that a filter on the polygons can read.
 This check asks, with no training run, whether that design is worth one. It adds the polygon
@@ -1016,3 +1022,119 @@ as not settled.
 **What the check cannot show.** It is one seed of each `cgm` run. The gate of these runs was
 trained with the dense loss passing through it, and the gate of design 2 would not be. The
 polygons are those of the val regions only, and each fold is fitted on four fifths of them.
+
+**Result (2026-12-29): both `cgm` runs meet the rule, in both versions.** The functions are those
+of `scripts/eval_postfilter.py` at `955e340` (branch `embedding-postfilter`), called by
+`run_filter_check.py`. The script, its output and the second method below are kept in
+`gs://rts-arctic-us/runs/D1.0/cgm_eval/filter_check/`.
+
+*The scores before any model.* No control run gives any of the 2,050 polygons a score below 0.016.
+The `cgm` runs give a third to a half of the false polygons a score below 0.05:
+
+| polygons with a score below 0.05 | control, seeds 42 / 43 / 44 | `cgm_max` | `cgm_avg` |
+|---|---:|---:|---:|
+| of the 931 real ones | 0 / 0 / 0 % | 1.6 % | 6.6 % |
+| of the 1,119 false ones | 0.3 / 0.9 / 1.3 % | 32.8 % | 52.3 % |
+
+*The filters.* Every figure is at the one threshold that keeps 99 % of the real polygons, so each
+filter loses 9 of the 931. With no filter the precision is 45.4 %.
+
+| filter | precision | false removed, of 1,119 | hard regions: real kept, of 8 | hard regions: false removed, of 364 | other regions: false removed, of 755 |
+|---|---:|---:|---:|---:|---:|
+| F1 | 50.4 % | 212 | 8 | 78 | 134 |
+| F1 + control (seeds 42 / 43 / 44) | 52.4 / 50.9 / 50.6 % | 280 / 229 / 219 | 8 / 8 / 8 | 88 / 84 / 70 | 192 / 145 / 149 |
+| F1 + `cgm_max` | 55.9 % | 392 | 8 | 114 | 278 |
+| F1 + `cgm_avg` | 58.8 % | 473 | 7 | 154 | 319 |
+| F1 + two controls (42 and 43 / 42 and 44 / 43 and 44) | 52.4 / 51.7 / 51.5 % | 283 / 258 / 250 | 8 / 8 / 8 | 94 / 82 / 85 | 189 / 176 / 165 |
+| F1 + control + `cgm_max` (control 42 / 43 / 44) | 56.6 / 56.6 / 56.4 % | 412 / 411 / 406 | 8 / 8 / 8 | 120 / 125 / 122 | 292 / 286 / 284 |
+| F1 + control + `cgm_avg` (control 42 / 43 / 44) | 58.8 / 58.7 / 56.9 % | 472 / 469 / 421 | 8 / 8 / 8 | 152 / 159 / 128 | 320 / 310 / 293 |
+
+*The rule.* Gains are in points of precision, with the 95 % interval from the bootstrap over cells.
+
+| | `cgm_max` | `cgm_avg` |
+|---|---|---|
+| rule 1: F1 + `cgm` above F1 | +5.5 (+2.6 to +8.4): met | +8.4 (+4.4 to +11.6): met |
+| for comparison: F1 + control above F1, seeds 42 / 43 / 44 | +1.9 (−0.1 to +3.0) / +0.5 (−0.5 to +2.6) / +0.2 (−1.1 to +3.2) | the same |
+| rule 2: the three with the `cgm` score above the three with two controls | +4.6 (+2.2 to +6.7), each above each: met | +6.2 (+3.6 to +8.0), each above each: met |
+| second version, rule 1 | +5.0 (+2.3 to +8.5): met | +7.9 (+3.8 to +11.2): met |
+| second version, rule 2 | +3.6 (+1.1 to +6.8), each above each: met | +6.7 (+3.3 to +8.8), each above each: met |
+
+In the second version the baseline is the F1 score fitted on all regions. It has 51.3 %, against
+50.4 % for F1 fitted on these polygons, so the baseline of the main version is not much the weaker
+one, and both versions give the same answer.
+
+**By the rule, design 2 is worth a training run.** The check starts none.
+
+*Where the gain is.* F1 + `cgm_max` removes 392 false polygons, and 297 of them have a `cgm_max`
+score below 0.05. That is 81 % of the 367 false polygons with such a score. Of the 15 real
+polygons with such a score the filter keeps 10. F1 + `cgm_avg` removes 473, among them 399 of the
+585 false polygons with a low score, and it keeps 55 of the 61 real ones. The single score of §8.4
+could not do this: its threshold had to stay below nearly all of those real polygons. In the
+filter the other features are the map's confidence and the polygon's shape, so it is those that
+keep them.
+
+*Every region.* F1 + `cgm` removes more false polygons than F1 and than F1 + control in each of the
+five regions. The table gives the false polygons removed.
+
+| filter | Beringia lowland tundra (37 false) | Canadian Low Arctic tundra (561) | Interior Alaska-Yukon lowland taiga (232, hard) | Northeast Siberian coastal tundra (157) | Novosibirsk Islands Arctic desert (132, hard) |
+|---|---:|---:|---:|---:|---:|
+| F1 | 4 | 110 | 42 | 20 | 36 |
+| F1 + control, seed 42 | 5 | 156 | 48 | 31 | 40 |
+| F1 + `cgm_max` | 19 | 206 | 66 | 53 | 48 |
+| F1 + `cgm_avg` | 22 | 241 | 86 | 56 | 68 |
+
+F1 loses its 9 real polygons in the Canadian Low Arctic tundra, which holds 857 of the 931. Each
+`cgm` filter loses 8 there and one elsewhere.
+
+*Equal treatment, as far as 8 polygons show it.* Neither filter removes a larger share of the
+false polygons in the hard regions than in the others: 31 % against 37 % for `cgm_max`, and 42 %
+against 42 % for `cgm_avg` (F1: 21 % against 18 %). F1 + `cgm_max` keeps all 8 real RTS of the
+hard regions. F1 + `cgm_avg` loses one, the polygon that `cgm_avg` also loses in §8.3. The AUROC
+over pairs from the same region rises from 0.868 (F1) to 0.905 and 0.908, against 0.874 to 0.895
+with a control, so the gain does not come from knowing the region.
+
+*Other readings, deciding nothing.* With 98 % of the real polygons kept the precision is 52.6 %
+(F1), 53.4 to 54.2 % (F1 + control), 59.8 % (`cgm_max`) and 61.9 % (`cgm_avg`). With 95 % it is
+59.4 %, 59.3 to 61.8 %, 66.2 % and 65.2 %. Gradient boosting on the same features gives 50.9 %
+(F1), 52.1 to 52.7 % (F1 + control), 55.2 % and 55.8 % at 99 %: the same order, with a smaller
+gain for `cgm_avg` (+4.9 points against +8.4).
+
+**Checked by a second method.** `verify_filter_check.py` shares no code with
+`scripts/eval_postfilter.py`. It computes the features from the attribute table, shifts the grid
+by half a cell, deals the cells into folds with no stratification, and repeats that for ten fold
+assignments.
+
+| | F1 | F1 + control (seeds 42 / 43 / 44) | F1 + `cgm_max` | F1 + `cgm_avg` |
+|---|---:|---:|---:|---:|
+| precision, mean of the ten (lowest to highest) | 50.4 % (49.4 to 51.0) | 51.8 / 51.6 / 51.3 % | 56.1 % (55.0 to 56.5) | 58.3 % (56.9 to 59.6) |
+| rule 1, gain over F1 | | | +5.7 (+5.0 to +6.2) | +8.0 (+6.1 to +9.3) |
+| rule 2, difference of the means | | | +4.2 (+4.0 to +4.3) | +6.3 (+5.5 to +7.0) |
+
+Both parts of the rule hold in ten of the ten assignments, for both runs. Three more readings of
+that script:
+
+- *The form of the score.* With the logit clipped at 1e-4, 1e-3 or 1e-2 in place of 1e-6, the
+  gain over F1 is +5.4 to +5.9 points (`cgm_max`) and +7.9 to +8.8 (`cgm_avg`). With the raw
+  probability and no logit it is +4.2 and +6.0. A control adds +0.7 to +1.6 in every form.
+- *No fit at all.* The score is the mean of two ranks: that of the map's confidence and that of
+  the model's score. The precision is 55.7 % (`cgm_max`) and 55.8 % (`cgm_avg`), against 50.7,
+  53.1 and 53.0 % with a control and 50.6 % for the confidence alone. With the F1 score fitted on
+  all regions in place of the confidence it is 54.9 % and 58.9 %, against 53.6, 52.6 and 52.0 %
+  and 51.2 % alone. So with no fit the `cgm` score is still above every control, by 1.3 to 5.3
+  points.
+- *A score that carries nothing.* The `cgm` score shuffled among the polygons adds −0.2 points
+  (−0.7 to +0.3 over twenty shuffles). On the same folds the score as it is adds +6.1 and +9.1.
+
+**What the result does not show.**
+
+- Equal treatment is not tested. The hard regions of these polygons hold 8 real RTS, and a filter
+  that reads a model's gate can be tested only on regions that the model did not train on.
+- It is one seed of each `cgm` run. The two runs share their seed, and their gates fail on nearly
+  the same positive tiles (§8.4), so they are not two independent results.
+- The score is the gate value times the dense probability. The gate value alone was not saved for
+  the polygons.
+- The gate of these runs learned with the dense loss passing through it. In design 2 it would
+  learn from the tile loss alone, and whether it then still separates the polygons is what a run
+  would show. That run would also have to show that the model's own output stays with the
+  control's.
+- The screen of §6 is not changed by this check: neither run can be adopted as the model.
