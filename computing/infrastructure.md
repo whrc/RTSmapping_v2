@@ -129,11 +129,20 @@ backbone trained, so a 40 GB card is at its limit for this recipe. At 2× the ti
 costs about double. The benchmark of 2026-12-27 compared 8 and 40 workers on the first stage
 only (31–35 s against 34–36 s per epoch), so the configs keep 8.
 
+**The first wave** (`w20261227-2004`, 2026-12-27 to 2026-12-29: five runs, one after another on
+the one GPU). The VM ran for 22.25 h, which is $24.7 at the Spot price of the week to 2026-12-28
+($1.11 an hour; the capacity history does not hold the price of the days after it yet). The five
+runs ran for 4.23, 4.24, 4.24, 4.81 and 4.58 h. From the launch to the end the wave took 30.8 h,
+because Spot had no G4 capacity for 3.5 h before the first start and for 5.1 h after a
+preemption ([gpu_operations.md](gpu_operations.md) §3.3 and §7). The scoring of the first four
+runs ([cgm.md](../docs/cgm.md) §8.3) ran on the same GPU while the fifth trained, so it added no
+VM time.
+
 **Six months, all six interannual years plus ≤ 30 training runs: ≈ $13–22k** — $4.4k fixed,
 $8–16k inference, ≤ $1k training. The largest lever still open is the inference GPU, chosen at
 the 2019 launch.
 
-*Measured numbers to add here as they land:* G4 time and $ of a full control run; the inference pilot's
+*Measured numbers to add here as they land:* the inference pilot's
 tiles/s per GPU; `tile_grid`, `shard`, merge and vectorize wallclock and memory on `rts-cpu`.
 
 ## 3. Cost & quota — PDG era (history)

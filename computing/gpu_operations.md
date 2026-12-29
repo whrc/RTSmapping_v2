@@ -172,6 +172,26 @@ so a preemption costs at most ~1 h. A resumed run logs into a second MLflow run;
 `run_summary.json`, which the ledger reads, covers the whole run. To pause, `--stop`, then
 start a new wave with the same configs later: finished ones are skipped.
 
+**The first preemption, 2026-12-28** (`cgm_avg_seed42`, the fifth run of wave `w20261227-2004`).
+The VM was preempted at 20:43 UTC, 15 s before the end of epoch 53. Spot had no G4 capacity for
+5.1 h, and a start at 01:46 UTC found some. The boot found the wave active. The pool skipped the
+four finished runs and resumed `cgm_avg_seed42` from `resume_latest-0050.pth` at epoch 51. The
+early stop kept its best value and its count of validations without a gain. The run stopped at
+epoch 60, and the wave ended as a wave with no preemption does: archive, `wave-done=1`, power-off.
+The preemption cost 19 min of training (epochs 51 and 52 ran twice, and epoch 53 was lost), which
+is $0.35, and 5.1 h of waiting, which is free. Three things it showed:
+
+- `training_duration_s` in `run_summary.json` counts the last session only (1.09 h of 4.58 h
+  here). Add the sessions from `train.log` when the time of a resumed run matters.
+- The epochs after a resume do not repeat the first session bit for bit (the training loss of
+  epoch 51 was 0.00180 before the preemption and 0.00165 after it).
+- Two loops tried to start the VM: the watcher, every 5 min (58 failed starts), and a loop on the
+  PC, every 75 s (182 failed starts, then the start that worked). The watcher counts the time
+  without capacity only while it sees the VM `TERMINATED`. One of its passes saw the VM in the
+  middle of a start by the other loop, and its count began again. So its alert came 4.3 h after
+  the preemption and not 3 h after it (`state.json`: posted at 01:00 UTC, counted from 22:00 UTC).
+  Leave the restart to the watcher alone.
+
 A wave that ends gives its Spot capacity back, and the next wave has to find capacity again.
 On 2026-12-27 the benchmark wave ended at 20:03 UTC, and the start of the next wave one
 minute later found none. When the configs of two waves are ready, put them in one queue.
@@ -418,6 +438,19 @@ To ask about one zone, add `"zones": [{"zone": "zones/us-west1-b"}]` to `distrib
 first reading, on 2026-12-27 at 19:25 UTC, after three hours of stockouts for `rts-train`: G4 Spot
 scored 0.1 in every US region that sells it, and A100-40GB Spot scored 0.9 in us-west1-b. So
 another zone would not have helped, and another GPU would have.
+
+A second reading, on 2026-12-29 at 03:01 UTC, in the third stockout of three days: in us-west1,
+G4 Spot scored 0.1 and A100-40GB Spot scored 0.1 too, so this time another GPU would not have
+helped. The capacity history of g4-standard-48 Spot in us-west1-b, read the same day:
+
+- Share of the Spot VMs preempted in a day: 0.23 to 1.0 from 2026-12-02 to 2026-12-15, and 0.04
+  to 0.14 from 2026-12-16 to 2026-12-27, with 0.36 on 2026-12-24.
+- Price per hour: $1.43 in the first week of November, then lower about every week, down to $1.11
+  in the week to 2026-12-28.
+
+What the first full wave met (`w20261227-2004`, 2026-12-27 to 2026-12-29): 3.5 h with no capacity
+before its first start, one preemption after 21.1 h of running, and 5.1 h with no capacity after
+it. Of the 30.8 h from the launch to the end, the VM ran 22.3 h.
 
 ---
 
