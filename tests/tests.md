@@ -859,6 +859,7 @@ fire it, plus the safety filter that keeps it off anything not ours. Pure functi
 | `test_a_finished_wave_is_announced` | final heartbeat with `wave_done` → one alert keyed on the wave | shallow |
 | `test_a_previous_waves_heartbeat_does_not_announce_the_current_one` | `wave_id` must match | real |
 | `test_no_capacity_alert_only_after_the_threshold` | `start` every pass; the alert only after 3 h | real |
+| `test_the_no_capacity_count_runs_through_a_start_that_is_under_way` | `waits_to_start` holds in every state but RUNNING, and never for a finished wave or `watcher=off` | real — a pass that landed in a start began the count again on 2026-12-28 |
 | `test_resizes_a_fleet_once_every_shard_is_done` | done == total → `resize0` + announcement | real — the fleet's only automatic stop |
 | `test_does_not_resize_a_fleet_with_shards_left` | one shard short → nothing | real |
 | `test_an_unreadable_or_empty_queue_never_resizes` | total 0 or no snapshot is not "all done" | real — would kill a fleet whose index had not been read yet |
@@ -1587,6 +1588,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-29 — Watcher, no-capacity count: `+1` in `test_gpu_watcher.py` (`waits_to_start`). In the first stockout after a preemption (2026-12-28) a second loop also tried to start `rts-train`; one watcher pass saw the VM in the middle of that start, not `TERMINATED`, and began its count again, so the alert came 4.3 h after the preemption and not 3 h after it. The count now runs in every state but RUNNING. The condition was inline in `main()`, which no test reaches, so it became a function. Written after the fault was seen in `state.json` and the watcher's log. Green: 25 passed in the file on the PC (`rts_dataset`).
 - 2026-12-28 — Gate check, third reading (`docs/cgm.md` §8.2, changed before any `cgm` checkpoint was evaluated): `gate_pass` also gives the metrics with the gate open on the positive tiles. `test_gate_pass_reads_the_output_and_the_dense_output_before_the_gate` is now `test_gate_pass_reads_the_output_with_and_without_the_gate` and checks that reading too; no test was added. Green: 13 passed in `test_eval_cgm.py` on the PC in the venv with torch, and it failed with the tile selection inverted.
 - 2026-12-28 — Gate check of the `cgm` test (`docs/cgm.md` §8.2): `+3` in `test_eval_cgm.py` (`gate_summary`, `gate_pass` with and without `cgm`), written with the `gate` command and before it ran on any `cgm` checkpoint. Green: 13 passed on the PC in the venv with torch; in `rts_dataset`, which has no torch, 11 passed and 2 were skipped.
 - 2026-12-27 — `cgm` end to end: `+1` in `test_train_smoke.py` (`test_train_smoke_with_cgm`), written before the first `cgm` wave started, while it waited for Spot capacity. Green on the PC in a venv built from `requirements_frozen.txt` (torch 2.11 CPU): 1 passed, and the 24 of `test_cgm.py`. Its MLflow URI comes from `Path.as_uri()`, so unlike the older smoke tests it also runs on Windows.

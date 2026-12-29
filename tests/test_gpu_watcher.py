@@ -129,6 +129,15 @@ def test_no_capacity_alert_only_after_the_threshold():
     assert _kinds(W.train_actions(vm, None, NOW, CFG, old)) == ["start", "alert"]
 
 
+def test_the_no_capacity_count_runs_through_a_start_that_is_under_way():
+    """A pass can land in the middle of a start (2026-12-28); the count must not begin again."""
+    for status in ("TERMINATED", "PROVISIONING", "STAGING", "STOPPING"):
+        assert W.waits_to_start(_active(status=status)), status
+    assert not W.waits_to_start(_active(status="RUNNING")), "running: the wait is over"
+    assert not W.waits_to_start(_vm(queue="cfg_a", wave_done="1", wave_id="w1")), "wave done"
+    assert not W.waits_to_start(_active(watcher="off")), "hand work on the VM"
+
+
 # --------------------------------------------------------------------------
 # inference fleets
 # --------------------------------------------------------------------------

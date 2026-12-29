@@ -186,11 +186,13 @@ is $0.35, and 5.1 h of waiting, which is free. Three things it showed:
 - The epochs after a resume do not repeat the first session bit for bit (the training loss of
   epoch 51 was 0.00180 before the preemption and 0.00165 after it).
 - Two loops tried to start the VM: the watcher, every 5 min (58 failed starts), and a loop on the
-  PC, every 75 s (182 failed starts, then the start that worked). The watcher counts the time
-  without capacity only while it sees the VM `TERMINATED`. One of its passes saw the VM in the
+  PC, every 75 s (182 failed starts, then the start that worked). The watcher counted the time
+  without capacity only while it saw the VM `TERMINATED`. One of its passes saw the VM in the
   middle of a start by the other loop, and its count began again. So its alert came 4.3 h after
   the preemption and not 3 h after it (`state.json`: posted at 01:00 UTC, counted from 22:00 UTC).
-  Leave the restart to the watcher alone.
+  The watcher now counts in every state but `RUNNING` (`waits_to_start`); its checkout on
+  `rts-ops` gets the change with `git pull` once it is on `main`. Leave the restart to the
+  watcher alone all the same.
 
 A wave that ends gives its Spot capacity back, and the next wave has to find capacity again.
 On 2026-12-27 the benchmark wave ended at 20:03 UTC, and the start of the next wave one
