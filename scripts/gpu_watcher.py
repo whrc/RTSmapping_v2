@@ -112,6 +112,17 @@ def wave_active(meta: dict[str, str]) -> bool:
     return bool(meta.get("queue", "").strip()) and meta.get("wave-done") != "1"
 
 
+def waits_to_start(vm: Vm) -> bool:
+    """A role=train VM that has an active wave and is not running.
+
+    Every state but RUNNING counts, not only TERMINATED. While a start is under way the VM is
+    PROVISIONING or STAGING for some seconds, and a pass that lands there must not begin the
+    no-capacity count again (2026-12-28: the alert came 1.3 h late).
+    """
+    return (vm.status != "RUNNING" and wave_active(vm.meta)
+            and vm.meta.get("watcher") != "off")
+
+
 def heartbeat_age(hb: Optional[dict], now: float) -> Optional[float]:
     """Seconds since the wave last showed life; None when there is no heartbeat.
 
@@ -402,9 +413,7 @@ def main() -> int:
 
     for vm in vms:
         if vm.role == "train":
-            update_since(seen, f"since:start:{vm.name}",
-                         vm.status == "TERMINATED" and wave_active(vm.meta)
-                         and vm.meta.get("watcher") != "off", now)
+            update_since(seen, f"since:start:{vm.name}", waits_to_start(vm), now)
             hbs[vm.name] = read_heartbeat(cfg["heartbeat_prefix"], vm.name, project)
             plan += train_actions(vm, hbs[vm.name], now, cfg, seen)
         else:

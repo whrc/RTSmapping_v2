@@ -37,7 +37,8 @@
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="${IMAGE:-us-west1-docker.pkg.dev/abruptthawmapping/rts/rts-train:v2}"
-ADC="${ADC_PATH:-$HOME/.config/gcloud/application_default_credentials.json}"
+# ${HOME:-}: GCE runs a VM's startup script with no HOME, and under `set -u` a bare $HOME ends the pool.
+ADC="${ADC_PATH:-${HOME:-}/.config/gcloud/application_default_credentials.json}"
 ARCHIVE_URI="${ARCHIVE_URI:-}"
 adc_args=()
 [ -f "${ADC}" ] && adc_args=(-v "${ADC}:/gcp_adc.json:ro" -e GOOGLE_APPLICATION_CREDENTIALS=/gcp_adc.json)

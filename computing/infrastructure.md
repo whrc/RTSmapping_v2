@@ -71,7 +71,10 @@ Nothing here can see the bill yet: the Budget API is disabled, and a notificatio
 
 **List prices, us-west1, per hour** (gcloud-compute.com, refreshed 2026-11-18 from the billing
 catalog; the catalog API is disabled on this project). Spot prices can change monthly — re-check
-before a large run.
+before a large run. Compute Engine's capacity history gives the current Spot price first-hand
+([gpu_operations.md](gpu_operations.md) §7): on 2026-12-27, in us-west1-b, $1.11 for
+g4-standard-48, $4.43 for g4-standard-192 and $2.20 for a2-highgpu-1g. The table and the
+estimates below still use the prices of 2026-11-18.
 
 | Machine | GPU | On-demand | Spot |
 |---|---|---|---|
@@ -99,15 +102,49 @@ bandwidth-bound. Each year also costs ≈ $210 to write 41.6 M per-tile COGs and
 imagery on Standard during the run ([gpu_operations.md](gpu_operations.md) §4.2). Read from
 Coldline instead, at an assumed ~5 GETs per tile, the imagery would cost ~$2.5k a year.
 
-**Training**, G4 Spot: an estimated $5–15 per locked-recipe run at D1.0's size (7.8–9.3 h per
-run on the 8×A100 node, at ~12 min/epoch on a 12-vCPU share), about double at 2× tiles. The
-first G4 benchmark replaces this estimate.
+**Training**, G4 Spot, measured on the first full run of the stack (`cgm_max_seed42`,
+2026-12-28: g4-standard-48 with one RTX PRO 6000, image `rts-train:v3`, D1.0 with 17,951 train
+tiles, batch 32, bf16, 8 workers; the GPU was 98–99 % busy). An epoch is one pass over the
+positive tiles, so its time follows the batch split of the curriculum stage
+(`BalancedBatchSampler` in `data/sampler.py` puts `32 // (1 + ratio)` positives in a batch):
+
+| epochs | stage | positives + negatives per batch | s per epoch | `gpu_mem_peak_gb` |
+|---|---|---|---:|---:|
+| 1–10 | backbone frozen, 1:1 | 16 + 16 | 31 | 11.8–11.9 |
+| 11–30 | 1:5 | 5 + 27 | 154 | 38.6 |
+| 31–100 | 1:10 and 1:15 | 2 + 30 | 384.5 | 38.6 |
+
+The 1:10 and the 1:15 stage give the same split at batch 32, so they take the same time. One
+validation with its checkpoints adds about 35 s every 5 epochs. The run stopped at epoch 65
+after 4.81 h, which is $5.3 at the Spot price of 2026-12-27 ($1.11 an hour). The first
+control run (`aug_trivialaugment_deploy_g4_seed42`) took 31 s, 153 s and 383 s per epoch in
+the three stages, and stopped at epoch 60 after 4.23 h, which is $4.7. So a run of this
+recipe on G4 takes 4.2 to 4.8 h and costs about $5. The three M1.0 runs stopped at epochs 60,
+60 and 65 (their logs are in `gs://rts-arctic-us/RTS_MODEL_V2/runs/`) and took 7.8 to 9.2 h
+on the A100 node. A run that stops later takes 0.54 h more for each five epochs, which is
+computed from the stage time. From epoch 101 the schedule is 1:20, which leaves one positive
+in a batch and so twice the batches; no run on G4 has reached it.
+`nvidia-smi` showed 40.9 GB in use while the
+backbone trained, so a 40 GB card is at its limit for this recipe. At 2× the tiles a run
+costs about double. The benchmark of 2026-12-27 compared 8 and 40 workers on the first stage
+only (31–35 s against 34–36 s per epoch), so the configs keep 8.
+
+**The first wave** (`w20261227-2004`, 2026-12-27 to 2026-12-29: five runs, one after another on
+the one GPU). The VM ran for 22.25 h, which is $24.7 at the Spot price of the week to 2026-12-28
+($1.11 an hour; the capacity history does not hold the price of the days after it yet). The five
+runs ran for 4.23, 4.24, 4.24, 4.81 and 4.58 h. From the launch to the end the wave took 30.8 h,
+because Spot had no G4 capacity for 3.5 h before the first start and for 5.1 h after a
+preemption ([gpu_operations.md](gpu_operations.md) §3.3 and §7). The scoring of the first four
+runs ([cgm.md](../docs/cgm.md) §8.3) ran on the same GPU while the fifth trained, so it added no
+VM time. The fifth run was scored after the wave, on the VM started by hand: 27 min of VM time,
+which is $0.5, after 1.8 h in which Spot again had no G4 capacity. With it the test took 22.7 h
+of VM time, about $25.
 
 **Six months, all six interannual years plus ≤ 30 training runs: ≈ $13–22k** — $4.4k fixed,
 $8–16k inference, ≤ $1k training. The largest lever still open is the inference GPU, chosen at
 the 2019 launch.
 
-*Measured numbers to add here as they land:* G4 epoch time and $/run; the inference pilot's
+*Measured numbers to add here as they land:* the inference pilot's
 tiles/s per GPU; `tile_grid`, `shard`, merge and vectorize wallclock and memory on `rts-cpu`.
 
 ## 3. Cost & quota — PDG era (history)

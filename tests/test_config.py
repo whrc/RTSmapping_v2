@@ -190,3 +190,21 @@ def test_a_config_without_subsets_dir_is_left_alone():
 def test_subset_roots_fail_loudly(data, needle):
     with pytest.raises(ValueError, match=needle):
         resolve_subset_roots(_data_cfg(**data), REGISTRY)
+
+
+@pytest.mark.parametrize("seed", [42, 43, 44])
+def test_g4_rebaseline_configs_are_the_locked_recipe(seed):
+    """The G4 re-baseline differs from M1.0's recipe only in the seed and the run name.
+
+    The three runs are also the control of the cgm screen (docs/cgm.md §6), so a stray key
+    here would move the re-baseline and the pair together.
+    """
+    configs = Path(__file__).resolve().parent.parent / "configs"
+    cfg = load_config(configs / f"aug_trivialaugment_deploy_g4_seed{seed}.yaml")
+    recipe = load_config(configs / "aug_trivialaugment_deploy.yaml")
+    validate_training_config(cfg)
+    assert cfg.pop("seed") == seed
+    assert cfg["mlflow"].pop("run_name") == f"aug_trivialaugment_deploy_g4_seed{seed}"
+    recipe.pop("seed")
+    recipe["mlflow"].pop("run_name")
+    assert cfg == recipe

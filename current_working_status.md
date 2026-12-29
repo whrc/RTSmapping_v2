@@ -157,6 +157,25 @@ two `main/` roots, plus the two `holdout/` roots with `data.holdout: true`; `tra
 image, and there is no D4.0 training config yet. `main` is ahead of `origin` by local commits only —
 nothing was pushed.
 
+**The G4 training stack is up, and the first `cgm` test ran on it (2026-12-27 to 2026-12-29; branch
+`g4-cgm-screen`, draft PR #65).** `rts-train` (g4-standard-48 Spot, one RTX PRO 6000) and
+`rts-train:v3` exist, and the watcher's cron runs on `rts-ops`. The re-baseline passed
+(`computing/gpu_operations.md` §3.4), but the stack trains the locked recipe about 0.010 below the
+old node in each of three seed pairs, and the cause is not known. So a run on G4 is compared with
+the three G4 control runs, never with M1.0's score (ledger, run table). The first wave met one
+preemption and two stockouts: its five runs needed 22 h of VM time and 31 h from the launch to the
+end (`computing/infrastructure.md` §3a).
+
+`cgm` on D1.0 (`docs/cgm.md` §8; ledger family E): neither `cgm_max_seed42` nor `cgm_avg_seed42`
+passes the screen, and both end far below the control in PR-AUC, so neither can reach the lock.
+The comparison of the four arms with the embedding post-filter is therefore not run. M1.0
+continues unchanged. A check with no training run (`docs/cgm.md` §8.5) then added the polygon
+score of each `cgm` run to the free baseline of the post-filter, on the 2,050 reviewed polygons of
+the val regions: with 99 % of the real polygons kept the precision rises by 5.5 and 8.4 points,
+where the score of a control run adds 0.2 to 1.9. By that check the design that keeps the gate
+value as a second output (`docs/cgm.md` §8.4) is worth a training run. Open: whether that run is
+made, which is the user's decision.
+
 **Compute after PDG — plan adopted 2026-11-19.** Runbook `computing/gpu_operations.md`; prices,
 quota and the cost model `computing/infrastructure.md` §3a/§5. Decisions (2026-11-18): no fixed
 budget cap, but minimise cost per result and pay a little where it simplifies; training on G4
@@ -167,12 +186,14 @@ time limits — machines stop when their work is done, and a watcher on `rts-ops
 H100 0/128, RTX PRO 6000 0/32 (on-demand/Spot, per US region), `GPUS_ALL_REGIONS` 12,000. The
 "none, unrequested" recorded here since 09-22 was wrong; no request was ever on file.
 
-Built, not yet deployed: `scripts/gpu_watcher.py` (+ tests), the training VM scripts
+Built: `scripts/gpu_watcher.py` (+ tests), the training VM scripts
 (`create_train_vm.sh`, `train_vm_startup.sh`, `train_wave.sh`), `rts-train:v3` (Dockerfile + lock),
 resume-after-preemption and per-run archiving in `run_gpu_pool.sh`, the per-year fleet as a Spot
-MIG (`create_inference_fleet.sh`), and the `infer` stage pointed at it. **No machine exists yet**:
-`rts-cpu` comes first (2019's `tile_grid` and `shard`), `rts-train` when the G4 stack starts, the
-2019 fleet once its GPU type is chosen. Six months of the full scope ≈ $13–22k.
+MIG (`create_inference_fleet.sh`), and the `infer` stage pointed at it. **The training side is
+deployed and has run a full wave** (paragraph above): the watcher's cron, `rts-train`,
+`rts-train:v3`, and a resume after a real preemption. **Not created yet**: `rts-cpu` (2019's
+`tile_grid` and `shard`, which come first) and the 2019 fleet, once its GPU type is chosen. Six
+months of the full scope ≈ $13–22k.
 The scripts, the watcher, its tests and the runbook reached `main` on 2026-12-23 (merge of
 `compute-job-machines`); before that `main` held only the docs and the `infer` stage, so its
 links to `gpu_operations.md` were dead. §4.2 of the runbook follows the storage decision below.
@@ -256,12 +277,13 @@ anchored to the `model_checkpoint_sha` in production manifests (threshold 0.65, 
 0.512321); `rts-infer:v1` survived in the new Artifact Registry; and the whole execution path —
 `shard_tiles.py`, `claim.py`, `run_inference_worker.py`, `create_inference_fleet.sh` (now a Spot
 MIG per year), `scripts/gpu_watcher.py`, `assemble_region.py`, `vectorize_region.py` — is built and
-repointed at `abruptthawmapping`; the fleet and watcher are not yet drilled live.
+repointed at `abruptthawmapping`; the fleet is not yet drilled live, and the watcher has run live
+for `rts-train` only (2026-12-27 to 2026-12-29).
 
 1. **Run the compute plan** (`computing/gpu_operations.md`): create `rts-cpu`, run 2019's
-   `tile_grid` and `shard` there and move 2019's imagery to Standard; build `rts-train:v3`, create
-   `rts-train`, benchmark and re-baseline; at the 2019 launch, pilot the inference GPU and record
-   the choice in `interannual_inference/config.yaml` `fleet:`.
+   `tile_grid` and `shard` there and move 2019's imagery to Standard; at the 2019 launch, pilot
+   the inference GPU and record the choice in `interannual_inference/config.yaml` `fleet:`. The
+   training side is done (2026-12-27/28): `rts-train:v3`, `rts-train`, benchmark and re-baseline.
 2. **Run 2019 end-to-end to a delivered map** before starting 2020's inference. It exercises all
    twelve stages against the new project for the first time, and produces the merge/vectorize
    wallclock the cost model is missing — **no timing for either stage is recorded anywhere**.

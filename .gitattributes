@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Shell scripts are uploaded to Linux VMs from this checkout (startup-script metadata), so they
+# stay LF on every platform.
+*.sh text eol=lf

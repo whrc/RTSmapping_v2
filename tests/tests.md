@@ -170,6 +170,7 @@ Covers the bulk S2 export grid/domain geometry (doc §3); EE + GCS not exercised
 | `test_validate_rejects_unknown_key_and_lists_all_stray` | every stray top-level key is listed in the error | real |
 | `test_validate_schema_matches_base_recipe_keys` | canonical `base_v2_fast.yaml` validates cleanly; its keys ⊆ allow-list (schema stays in sync with the recipe) | real |
 | `test_no_new_configs_inherit_the_frozen_phase0c_schedule` | exactly 68 configs declare `base: phase0c_seed42.yaml` — a new one would inherit the FROZEN `start_epoch: 101` floor | real — guards the recurring stop-schedule regression |
+| `test_g4_rebaseline_configs_are_the_locked_recipe` (×3) | `aug_trivialaugment_deploy_g4_seed42/43/44` pass `validate_training_config` and equal `aug_trivialaugment_deploy` except the seed and the run name | real — the three runs are the G4 re-baseline and the control of the `cgm` pair |
 | `test_subset_roots_are_resolved_from_the_registry` | `data.subsets_dir` + `data.version` → every train-only subset's `main` root, plus `holdout` with `data.holdout: true`; both root lists equal | real — configs do not copy the subset list |
 | `test_a_config_without_subsets_dir_is_left_alone` | hand-listed roots are untouched; a one-subset id resolves to no extra roots | real |
 | `test_subset_roots_fail_loudly[...]` (3 cases) | hand-listed roots together with `subsets_dir`, an unknown data id, a legacy id without subsets → `ValueError` | real |
@@ -858,6 +859,7 @@ fire it, plus the safety filter that keeps it off anything not ours. Pure functi
 | `test_a_finished_wave_is_announced` | final heartbeat with `wave_done` → one alert keyed on the wave | shallow |
 | `test_a_previous_waves_heartbeat_does_not_announce_the_current_one` | `wave_id` must match | real |
 | `test_no_capacity_alert_only_after_the_threshold` | `start` every pass; the alert only after 3 h | real |
+| `test_the_no_capacity_count_runs_through_a_start_that_is_under_way` | `waits_to_start` holds in every state but RUNNING, and never for a finished wave or `watcher=off` | real — a pass that landed in a start began the count again on 2026-12-28 |
 | `test_resizes_a_fleet_once_every_shard_is_done` | done == total → `resize0` + announcement | real — the fleet's only automatic stop |
 | `test_does_not_resize_a_fleet_with_shards_left` | one shard short → nothing | real |
 | `test_an_unreadable_or_empty_queue_never_resizes` | total 0 or no snapshot is not "all done" | real — would kill a fleet whose index had not been read yet |
@@ -1123,6 +1125,7 @@ An autouse fixture `_isolate_mlflow_tracking_uri` clears `MLFLOW_TRACKING_URI` b
 | `test_ema_divergent_from_live_after_training` | EMA ≠ live weights after unfreeze (exercises update path) | real — plan risk #15 |
 | `test_prediction_shows_response_on_positive_region` | max pred prob > 0.1 on a positive tile (collapse guard) | real — plan risk (mode collapse) |
 | `test_train_smoke_resume_then_continue` | Resume from epoch-2 snapshot for 1 more epoch; EMA shadow is restored and continues decaying (key set unchanged, post-resume ≠ saved) | real — Important I5 (2026-05-02); guards EMA-restore-on-resume audit fix |
+| `test_train_smoke_with_cgm` | `model.cgm` through `train.main()`: one frozen and two unfrozen epochs, `train_tile_loss` and `val_tile_loss` logged and finite at every epoch, the deployment checkpoint loads through `scripts/calibrate.load_checkpoint` and gives a tile logit, and the run resumes from its newest snapshot | real — `cgm` is off by default, so only this test sees a break in its wiring inside `train.py`; seen failing with `cgm_cfg=None` passed to the epoch function |
 | `test_select_preview_tiles_uses_fixed_list` | A `preview_tiles.yaml` UID list is used verbatim (intersected with val, order preserved) | real — fixed preview contract (2026-06-05) |
 | `test_select_preview_tiles_is_seed_independent` | Same fixed list → identical previews for seed 42 vs 43 (cross-experiment comparability) | real — guards the seed-coupling bug fix |
 | `test_select_preview_tiles_falls_back_when_none_in_val` | If no configured tile is in val, fall back to the seeded heuristic | real — graceful fallback |
@@ -1376,6 +1379,29 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 
 ---
 
+### [test_eval_cgm.py](test_eval_cgm.py)
+
+`scripts/eval_cgm.py` — the scoring of the `cgm` test (`docs/cgm.md` §6): the E2 polygons, the E2 AUROC, the control's operating point, matched recall, the screen and the equal-treatment report; and the gate check of §8.2. Hand-made tables and geometries, and for the gate check a small resnet18 on the CPU; no GPU and no network.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_centred_window_is_on_the_tile_grid_and_centred_on_the_outline` | a 512 px window that starts on a pixel of the tile grid and whose centre is within half a pixel of the outline's centre | real |
+| `test_e2_polygons_keep_the_firm_verdicts_of_the_val_regions` | a train-region polygon and an `unsure` one are left out; each kept polygon has its window; an outline wider than the window is marked clipped | real — defines the E2 set |
+| `test_inside_mask_counts_touched_pixels_and_keeps_a_sliver` | a box over 20 x 10 pixels gives exactly those pixels; a sliver a fifth of a pixel wide still has one pixel | real — a polygon with no pixel would have no score |
+| `test_auroc_counts_pairs_and_gives_a_tie_half` | hand-counted pairs; a tie counts half; one class only → NaN | real |
+| `test_e2_figures_read_the_primary_region_and_same_region_pairs` | the primary region's AUROC, each region's, the pair-weighted within-region figure, the pooled figure, and the count of polygons with no score | real — the primary metric of the test |
+| `test_hard_val_regions_need_the_false_rate_and_the_count` | exactly 90% false counts, 85% does not, 19 polygons are too few | real |
+| `test_tuned_point_is_the_best_f1_above_the_pixel_precision_floor` | the best F1 below the precision floor is passed over; no cell above the floor → error | real — the rule of `tune_object_operating_point.py` |
+| `test_at_recall_reads_the_highest_threshold_that_reaches_the_control_recall` | recall that does not fall evenly with the threshold; recall equal to the control's counts; no threshold reaches it → `None` | real — every E1 figure is read here |
+| `test_screen_needs_both_gains_and_the_right_signs` | σ over three seeds; the E2 target from the spread and from the fixed floor; too small a gain, the wrong sign and an arm that never reaches the control's recall all fail | real — the pre-registered screen |
+| `test_equal_treatment_reads_the_arm_where_it_keeps_as_many_real_polygons` | the arm's threshold keeps as many real polygons as the control; a hard-region RTS that the arm loses and the control keeps is listed by `rts_id` | real |
+| `test_gate_summary_counts_low_gates_by_tile_kind` | gate values below 0.5 and below 0.1 are counted apart for tiles with and without RTS pixels; a positive tile under 50 px is counted as skipped by the tile loss; no tile of a kind → empty quantiles | real |
+| `test_gate_pass_reads_the_output_with_and_without_the_gate` (×2) | with `cgm`: the metrics of the output equal those of the model's own forward; the metrics before the gate equal those of the dense logits; the metrics with the gate open on the positive tiles equal those of the dense logits on the tiles with RTS pixels and the gated logits on the others; the three PR-AUC values differ; each tile's gate value is σ(z). Without `cgm`: only the output, no tile rows | real — it fails when the dense and the gated logits are swapped and when the tile selection is inverted (both tried); skipped where torch is missing |
+
+Not covered: `score` (it runs a model and reads the imagery bucket), `e1_rows` (object counts on the cached probability maps, through `evaluate_grid`), the two report commands and the `gate` command around `gate_pass` (checkpoint and validation loader); they are checked by the real run on the training VM, `score` first with `--limit`.
+
+---
+
 ### [test_mining.py](test_mining.py)
 
 `data/mining.py` — the shared rules that turn census verdicts into tiles (`data/mining.md`). Synthetic polygons on the z15 grid; GPU-free, network-free.
@@ -1535,7 +1561,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 7. **Malformed metadata** — missing column, bad `TrainClass`, duplicate `Tile_id`. `load_metadata()` has the guards but they're not exercised.
 8. **Object-scorecard real-data execution (Tier 2)** — `test_object_scorecard.py` covers all report-only *logic* on synthetic arrays, but the GPU/real-data runs are not in pytest: (a) `score_insample_train.py` `_build_cache` (ensemble inference over the train sample → `*_probs.npz`) is exercised only on the L4 VM; (b) `probe_change_signal.py` needs an L4-built `*_change.npz` (|ΔNDVI| over the 2024−2023 train year-pair for the val tiles) — its construction is imagery-layout-dependent and not yet written; (c) parity of the scorecard's aggregate against the frozen Finding-K numbers is a Tier-2 check on the real val/test caches.
 9. **Job-machine shell scripts** — `computing/create_train_vm.sh`, `train_vm_startup.sh`,
-   `train_wave.sh`, `create_inference_fleet.sh` and the resume/archive branches of
+   `train_wave.sh`, `run_in_train_image.sh`, `create_inference_fleet.sh` and the resume/archive branches of
    `scripts/run_gpu_pool.sh` have no tests; they are syntax-checked (`bash -n`) and verified by the
    live drills in `computing/gpu_operations.md` (preemption, wave end, a 1-VM MIG on a scratch base).
    `gpu_watcher.py`'s `gcloud`/GCS layer is likewise covered only by read-only live runs.
@@ -1563,7 +1589,13 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-29 — Watcher, no-capacity count: `+1` in `test_gpu_watcher.py` (`waits_to_start`). In the first stockout after a preemption (2026-12-28) a second loop also tried to start `rts-train`; one watcher pass saw the VM in the middle of that start, not `TERMINATED`, and began its count again, so the alert came 4.3 h after the preemption and not 3 h after it. The count now runs in every state but RUNNING. The condition was inline in `main()`, which no test reaches, so it became a function. Written after the fault was seen in `state.json` and the watcher's log. Green: 25 passed in the file on the PC (`rts_dataset`).
+- 2026-12-28 — Gate check, third reading (`docs/cgm.md` §8.2, changed before any `cgm` checkpoint was evaluated): `gate_pass` also gives the metrics with the gate open on the positive tiles. `test_gate_pass_reads_the_output_and_the_dense_output_before_the_gate` is now `test_gate_pass_reads_the_output_with_and_without_the_gate` and checks that reading too; no test was added. Green: 13 passed in `test_eval_cgm.py` on the PC in the venv with torch, and it failed with the tile selection inverted.
+- 2026-12-28 — Gate check of the `cgm` test (`docs/cgm.md` §8.2): `+3` in `test_eval_cgm.py` (`gate_summary`, `gate_pass` with and without `cgm`), written with the `gate` command and before it ran on any `cgm` checkpoint. Green: 13 passed on the PC in the venv with torch; in `rts_dataset`, which has no torch, 11 passed and 2 were skipped.
 - 2026-12-28 — A tile with no RTS left counts as drop (`data/mining.md` §8.1): `+1` in `test_review_app.py` (8 cases), the first test that runs `tile.html`'s script (in node). Clicks, the submit button and the resume were driven by hand in a browser on fake data.
+- 2026-12-27 — `cgm` end to end: `+1` in `test_train_smoke.py` (`test_train_smoke_with_cgm`), written before the first `cgm` wave started, while it waited for Spot capacity. Green on the PC in a venv built from `requirements_frozen.txt` (torch 2.11 CPU): 1 passed, and the 24 of `test_cgm.py`. Its MLflow URI comes from `Path.as_uri()`, so unlike the older smoke tests it also runs on Windows.
+- 2026-12-27 — G4 re-baseline configs: `+3` in `test_config.py` (`test_g4_rebaseline_configs_are_the_locked_recipe`), written with the configs. Green: 24 passed in the file on the PC (`rts_dataset`).
+- 2026-12-27 — Scoring of the `cgm` test (`docs/cgm.md` §6): new `test_eval_cgm.py` (10), written with `scripts/eval_cgm.py` and before any run was scored. Green: 10 passed on the PC (`rts_dataset`).
 - 2026-12-23 — Per-tile positive review (`data/mining.md` §8.1): new `test_build_tile_review.py` (3); `+6` in `test_mine_stage.py` (select / rework / redrawn / lineage guard), `+10` in `test_review_store.py` and `+4` in `test_review_app.py` (tile unit), `+2` in `test_mine_select.py` (staged tile leaves the queue, restart), `+1` in `test_mining.py` (positive windows never overlap). The queue tests were rewritten: a queue row is now a tile, not a polygon. Written after the code, not before. Green: 245 passed across the 14 mining, review, claim, versions and config files (geopandas env without torch). The page JS is not run by pytest; it was driven in a browser against the app on fake data — keys, the imagery-gap refusal, a polygon change, submit. Not run: `build_tile_review.py` `main` (needs torch and the quads) and anything on the VM.
 - 2026-12-23 — `+1` in `test_mine_stage.py` (`batched_map`), after the first full negative run was killed for memory.
 - 2026-12-22 — Contact sheets: new `test_render_contact_sheets.py` (2), written with the script, not before it. Green: 2 passed.

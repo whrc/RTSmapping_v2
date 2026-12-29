@@ -220,7 +220,17 @@ sign-flipped → rejected).
 | dem_rgb_terrain_seed43 | D | dem-subset | 0.9187 | done | seed-confirm (best_epoch 70 — still improving late) |
 | dem_rgb_terrain_seed44 | D | dem-subset | 0.8983 | done | seed-confirm (3-seed mean 0.9001, σ=0.0178) → **Δ +0.0318, 3/3 signs, PASSES** |
 | dem_ndvi_control | D | dem-subset | 0.9136 | done | RGB+NDVI = deployed recipe, re-measured on the subset |
-| dem_ndvi_terrain | D | dem-subset | 0.9151 | done | +NDVI+DEM(4), 8-ch: Δ_stack **+0.0015 = 0.13×G, FAILS** (single seed) |<!-- RUN-TABLE:END -->
+| dem_ndvi_terrain | D | dem-subset | 0.9151 | done | +NDVI+DEM(4), 8-ch: Δ_stack **+0.0015 = 0.13×G, FAILS** (single seed) |
+<!-- G4: the locked recipe trained again on the G4 stack (wave w20261227-2004, 2026-12-28), and the
+     `cgm` runs of the same wave. The three control runs are the re-baseline of that stack
+     (computing/gpu_operations.md §3.4: pass, mean 0.9121 against 0.9218, inside G). The G4 stack
+     trains this recipe about 0.010 lower than the old node did. Compare a G4 run ONLY with these
+     three control runs; do NOT diff it against the 0.9218 of aug_trivialaugment_deploy. -->
+| aug_trivialaugment_deploy_g4_seed42 | F | corrected | 0.9134 | done | locked recipe on the G4 stack: re-baseline of the stack and control of the `cgm` pair |
+| aug_trivialaugment_deploy_g4_seed43 | F | corrected | 0.9128 | done | seed-confirm |
+| aug_trivialaugment_deploy_g4_seed44 | F | corrected | 0.9102 | done | seed-confirm (3-seed mean 0.9121, σ=0.0017) |
+| cgm_max_seed42 | E | corrected | 0.8403 | done | `cgm` gate, max pooling: **FAILS the screen** (E1 FP objects 105 vs 94, E2 AUROC +0.018 < +0.026; PR-AUC −0.073 vs the G4 control at seed 42) |
+| cgm_avg_seed42 | E | corrected | 0.8039 | done | `cgm` gate, avg pooling: **FAILS the screen** (E1 FP objects 234 vs 94; E2 AUROC +0.042 meets its +0.026; PR-AUC −0.110 vs the G4 control at seed 42) |<!-- RUN-TABLE:END -->
 
 ---
 
@@ -581,11 +591,37 @@ near the gate in either direction.
 > training artifact (the original 0.4747 was); with the bug fixed, honest tuning gives the encoder every
 > fair chance, and the capacity-null still holds — now on a referee-proof basis. DEPLOY EffB5 stands.**
 
-**E — `cgm` tile existence gate (BUILT 2026-11-20, NOT RUN).** A tile-level existence head on the UNet++
-encoder gates the dense output (`model.cgm`, default off), aimed at the 2025 census false positives rather
-than at PR-AUC. Each test is a pair (same data, recipe, seed; only `model.cgm` differs); on D1.0 the
-control is `aug_trivialaugment_deploy`. Screen configs `cgm_max_seed42`, `cgm_avg_seed42`. Pre-registered
-screen / lock / adoption criteria, launch order and design: [cgm.md](cgm.md) §6–§7.
+**E — `cgm` tile existence gate (BUILT 2026-11-20; D1.0 TEST 2026-12-28/29: NEITHER `cgm_max` NOR
+`cgm_avg` PASSES THE SCREEN).** A tile-level existence
+head on the UNet++ encoder gates the dense output (`model.cgm`, default off), aimed at the 2025 census false
+positives rather than at PR-AUC. Each test is a pair (same data, recipe, seed and stack; only `model.cgm`
+differs). On D1.0 the control is the recipe of `aug_trivialaugment_deploy` trained again on the G4 stack
+(`aug_trivialaugment_deploy_g4_seed42/43/44`, also the re-baseline of that stack). Screen configs
+`cgm_max_seed42`, `cgm_avg_seed42`. Pre-registered screen / lock / adoption criteria, how E1 and E2 are
+read, launch order and design: [cgm.md](cgm.md) §6–§7.
+
+*Result of the D1.0 test* ([cgm.md](cgm.md) §8). The control's point and its spread over three seeds were
+committed before any `cgm` run was scored. `cgm_max_seed42` does not pass the screen: at matched recall it
+has 105 FP objects against the control's 94, where the screen asks for 73 or fewer, and its E2 AUROC is
+0.8396 against 0.8215, where the screen asks for 0.8475. Its PR-AUC is 0.8403 against 0.9134. The gate is
+shut on 16 of the 98 positive val tiles, and that is 83 % of the PR-AUC gap. `cgm_avg_seed42` does not
+pass the screen either: its E2 AUROC is 0.8636, which meets the screen, but at matched recall it has 234
+FP objects. Its PR-AUC is 0.8039, and its gate is shut on 27 of the 98 positive val tiles, among them 15
+of the 16 of `cgm_max`; that is 69 % of its PR-AUC gap. Both runs are too far below the control in PR-AUC for
+the lock. Two readings were made after the scores were seen and are not part of the test: in E1 nearly
+every FP object of every run is on a positive tile, so E1 cannot show what a tile gate removes; and on the
+reviewed polygons of the 2025 map the gate is shut on 33 % (`cgm_max`) and 52 % (`cgm_avg`) of the false
+ones and on 1.6 % and 6.6 % of the real ones. M1.0 continues unchanged. The comparison of the four arms
+with the embedding post-filter is not run, because neither side has a part that passes.
+
+*Check after the test, 2026-12-29* ([cgm.md](cgm.md) §8.5; no training run, rule committed before it ran).
+The polygon score of each `cgm` run is added to the free baseline F1 of the embedding post-filter, on the
+2,050 reviewed polygons of the val regions. With 99 % of the real polygons kept, F1 has a precision of
+50.4 %; with the score of a control run it has 50.6 to 52.4 %; with the score of `cgm_max` 55.9 %
+(+5.5 points, interval +2.6 to +8.4) and with that of `cgm_avg` 58.8 % (+8.4, +4.4 to +11.6). Both meet
+the two parts of the rule, also by a second method with other folds. So the design that keeps the gate
+value as a second output is worth a training run by that check; the check starts none. Not shown: equal
+treatment (the hard val regions hold 8 real RTS), other seeds, and the gate value alone.
 
 **F — Augmentation.** Not a plateau-breaker, but two cheap wins lock in: **drop RandomScale** (+0.016,
 3/3 seeds) and replace the hand-tuned color stack with **TrivialAugment** (3-seed mean 0.9218, 3/3 >
