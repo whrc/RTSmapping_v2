@@ -198,7 +198,12 @@ same tile is badly outlined or missing.
 - **Polygon verdict**, keys `1 2 3` = yes · no · unsure, starting at the census verdict. *no* and
   *unsure* on a census `rts` are written back to the census as overrides on submit
   (`verdicts/override_tile_<batch>.jsonl`, review_campaign.md §10.3), and the page redraws the label
-  at once. The tile record keeps `tile_id` and `polygons` — the RTS it showed as 1 when judged.
+  at once. When every RTS of a tile is changed to *no* or *unsure*, no 1 is left, so the tile counts as
+  *drop* by itself; `W` still makes it *rework* (a real slump is missing), and a polygon set back to
+  *yes* brings back the verdict pressed before. *Unsure* works like *no* here because *select* is
+  refused either way and there is no sure outline to redraw. While a tile is still open, the submit
+  button says how many are left and goes to the next one. The tile record keeps `tile_id` and `polygons` — the RTS it
+  showed as 1 when judged.
 - **Rework is done in ArcGIS.** Staging writes `rework_list.gpkg` for every *rework* tile not done
   yet: layer `windows` (`tile_id`, `rank`, `RegionName`, `done` = 0) and layer `labels` (`value`,
   geometry) — a draft: the polygons the reviewer saw as RTS are 1, every other polygon that is not

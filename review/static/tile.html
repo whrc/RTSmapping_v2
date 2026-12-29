@@ -43,6 +43,7 @@ svg *{vector-effect:non-scaling-stroke}
 #appname{font-weight:600;font-size:16px}
 button{font-size:15px;padding:6px 14px;cursor:pointer}
 button:disabled{opacity:.4;cursor:default}
+#submit.ready{background:#0a0}
 #rows{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:2px 6px}
 fieldset{border:1px solid #555;border-radius:6px;padding:4px 10px 6px;margin:0}
 fieldset.off{opacity:.45}
@@ -69,15 +70,13 @@ kbd{background:#333;border-radius:3px;padding:1px 5px}
   <button onclick="nav(-1)">◀ <kbd>←</kbd></button>
   <button onclick="nav(1)">▶ <kbd>→</kbd></button>
   <button onclick="toggleLabel()"><span id="labeltxt">label: on</span> <kbd>o</kbd></button>
-  <button id="submit" onclick="submitBatch()" style="background:#0a0" disabled>
+  <button id="submit" onclick="submitOrGo()" disabled>
     SUBMIT batch</button>
 </div>
 <div id="rows">
   <fieldset id="tile_row"><legend>The tile · keys <kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd></legend>
     <span class="btns"></span>
-    <div class="hint">select: every outlined RTS is a real RTS, outlined well, and none is missing ·
-      rework: the RTS are real, but an outline is wrong or one is missing (redrawn in ArcGIS) ·
-      drop: not fit for training</div></fieldset>
+    <div class="hint"></div></fieldset>
   <fieldset id="poly_row"><legend>The highlighted polygon · keys <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> ·
     next <kbd>Tab</kbd></legend>
     <span class="btns"></span><div class="hint"></div></fieldset>
@@ -110,6 +109,7 @@ var reviewer = null, authenticated = false;
 //             is what the census says already; no / unsure is a change, written
 //             to the census on submit (data/mining.md §8).
 // State of a batch: verdicts {tile number: verdict}, changes {polygon id: false|unsure}.
+// verdicts holds only what the reviewer pressed; read a tile's verdict with verdictOf().
 var TILE_ROW = [], POLY_ROW = ['rts', 'false', 'unsure'];
 var KEYS = {tile: ['q', 'w', 'e'], poly: ['1', '2', '3']};
 var NAMES = {select: 'select', rework: 'rework', drop: 'drop',
@@ -152,6 +152,23 @@ function rtsIds(f) {
 // The polygons that would be label 1: RTS, inside, and not changed here.
 function approved(f) {
   return rtsIds(f).filter(function (id) { return !changes[id]; });
+}
+// The reviewer changed every RTS of the tile to no / unsure: no label 1 is left.
+function emptied(f) { return rtsIds(f).length > 0 && !approved(f).length; }
+// The tile's verdict. An emptied tile has nothing to train on, so it counts as
+// drop unless the reviewer pressed rework (a real RTS is missing). It is worked
+// out, not stored: a polygon set back to yes brings back what was pressed before.
+function verdictOf(f) {
+  var v = verdicts[f.rts_id];
+  return emptied(f) && v !== 'rework' ? 'drop' : v;
+}
+// The next tile without a verdict after position i, going round; -1 when none is left.
+function nextOpen(i) {
+  for (var k = 1; k <= items.length; k++) {
+    var j = (i + k) % items.length;
+    if (!verdictOf(items[j])) return j;
+  }
+  return -1;
 }
 // How a ring is drawn: 'one' (label 1), 'ignore' (255) or 'zero' (background).
 function labelOf(p) {
@@ -196,8 +213,8 @@ async function openBatch(data) {
   changes = buf.changes || {};
   note('');
   localStorage.setItem('open_tile_batch', batch);
-  idx = 0;
-  while (idx < items.length - 1 && verdicts[items[idx].rts_id]) idx++;  // resume
+  idx = nextOpen(-1);                      // resume at the first open tile
+  if (idx < 0) idx = items.length - 1;
   cur = 0;
   prefetched = [];
   show();
@@ -310,7 +327,7 @@ function show() {
 
   document.getElementById('idtxt').textContent = 'tile ' + (f.tile_id || f.rts_id);
   document.getElementById('coordtxt').textContent = f.lon.toFixed(5) + ', ' + f.lat.toFixed(5);
-  var n = Object.keys(verdicts).length;
+  var n = items.filter(verdictOf).length, left = items.length - n;
   document.getElementById('meta').textContent =
       batch + ' · ' + (idx + 1) + '/' + items.length + ' · ' +
       approved(f).length + ' RTS in the label';
@@ -319,19 +336,29 @@ function show() {
   var changeText = c + ' verdict change' + (c === 1 ? '' : 's');
   document.getElementById('fill').style.width = (100 * n / items.length) + '%';
   var submit = document.getElementById('submit');
-  submit.disabled = n < items.length;
-  submit.textContent = 'SUBMIT batch' + (c ? ' · ' + changeText : '');
+  submit.disabled = false;
+  submit.classList.toggle('ready', !left);
+  submit.textContent = left
+      ? left + ' tile' + (left === 1 ? '' : 's') + ' left to judge · go to the next'
+      : 'SUBMIT batch' + (c ? ' · ' + changeText : '');
   setStatus(n + '/' + items.length + ' done (saved locally on every keystroke)'
             + (c ? ' · ' + changeText + ' to apply on submit' : '')
-            + (n === items.length ? ' — ready to SUBMIT' : ''));
+            + (left ? '' : ' — ready to SUBMIT'));
   prefetch();
 }
 
 function showRows(f, curId) {
-  var v = verdicts[f.rts_id];
+  var v = verdictOf(f), auto = v !== verdicts[f.rts_id];
   document.querySelectorAll('#tile_row .choice').forEach(function (b) {
     b.classList.toggle('on', b.dataset.v === v);
   });
+  var tileHint = document.querySelector('#tile_row .hint');
+  tileHint.classList.toggle('change', auto);
+  tileHint.textContent = auto
+      ? 'DROP, set by itself: no RTS is left in this tile · press W if a real RTS is missing from the label'
+      : 'select: every outlined RTS is a real RTS, outlined well, and none is missing · ' +
+        'rework: the RTS are real, but an outline is wrong or one is missing (redrawn in ArcGIS) · ' +
+        'drop: not fit for training';
   var row = document.getElementById('poly_row');
   var pv = curId === null ? null : (changes[curId] || 'rts');
   row.classList.toggle('off', curId === null);
@@ -401,10 +428,6 @@ function pressPoly(v) {
   if (v === 'rts') delete changes[id]; else changes[id] = v;
   note(v === 'rts' ? '' : 'polygon ' + id + ': yes → ' + NAMES[v] +
        ', applied to the verdict app when you submit');
-  if (verdicts[f.rts_id] === 'select' && !approved(f).length) {
-    delete verdicts[f.rts_id];
-    note('tile ' + f.tile_id + ': no RTS is left in its label — judge the tile again');
-  }
   saveBuf();
   show();
 }
@@ -421,14 +444,26 @@ function nav(d) {
 }
 
 // --- submitting -------------------------------------------------------------
+// The button submits a finished batch; before that it goes to the next open tile.
+function submitOrGo() {
+  var j = nextOpen(idx);
+  if (j < 0) { submitBatch(); return; }
+  idx = j;
+  cur = 0;
+  show();
+}
+
 async function submitBatch() {
   document.getElementById('submit').disabled = true;
   setStatus('submitting ' + batch + '…');
-  var polygons = {};
-  items.forEach(function (f) { polygons[f.rts_id] = approved(f); });
+  var polygons = {}, judged = {};
+  items.forEach(function (f) {
+    polygons[f.rts_id] = approved(f);
+    judged[f.rts_id] = verdictOf(f);
+  });
   var r = await fetch('/api/batch', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({reviewer: reviewer, batch_id: batch, verdicts: verdicts,
+    body: JSON.stringify({reviewer: reviewer, batch_id: batch, verdicts: judged,
                           changes: changes, polygons: polygons})
   });
   if (!r.ok) {
