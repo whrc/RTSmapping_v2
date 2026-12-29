@@ -708,9 +708,11 @@ user's decision (§1):
 Run only if the post-filter passes §5 and `cgm` passes its screen ([cgm.md](cgm.md) §6). If either
 fails, this section says so with the numbers and the comparison is not run.
 
-**Not run (2026-12-27).** No embedding passes §5: each of the three candidates fails the
-equal-treatment check (§9.2), so there is no post-filter to put into arms C and D. `cgm` is not
-screened yet. The design below stays as it was written.
+**Not run (2026-12-27; `cgm` added 2026-12-29).** No embedding passes §5: each of the three
+candidates fails the equal-treatment check (§9.2), so there is no post-filter to put into arms C
+and D. `cgm` does not pass its screen either, with max pooling or with average pooling
+([cgm.md](cgm.md) §8.3, which is on the branch `g4-cgm-screen` until it is merged), so there is no
+arm B. The design below stays as it was written.
 
 The polygons are the verified 2025 polygons of the val regions, scored by each model (E2 of `cgm.md`).
 
