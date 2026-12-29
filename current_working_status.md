@@ -69,6 +69,21 @@ checkout):
   mid-run on every fleet shape except a tuned 8×A100.
 
 ### Now
+**Embedding post-filter (branch `embedding-postfilter`, 2026-12-27): tested, and no embedding passes.**
+Spec, rule and results: `docs/embedding_postfilter.md`. The question was whether a logistic regression
+on public embeddings (AlphaEarth, Tessera, TerriFi), read at each reviewed polygon of the 2025
+map, removes false positives beyond what is free. The rule was fixed before any fit: at 99% retention
+of the real RTS, +3 points of precision over the free baseline, and the hard regions must keep their
+real RTS as well as under a filter that cannot know the place (`CLAUDE.md` Rule 6, written in this
+work). Result: the free filter F1 (confidence and shape) is worth having, 46.6% → 53.1%. Coordinates
+fail the check and left the baseline. The two 10 m embeddings reach 73.9% and 76.1% and gain in every
+kind of region, but one threshold removes 26% and 16% of the real RTS of the 22 hard regions against
+under 1% elsewhere, so they fail. Their polygon-minus-ring variant (65.4% and 70.3%) fails by a few
+polygons, which is not a settled answer. TerriFi gains only in the hard regions, as coordinates do.
+Nothing is adopted. Open, for the user: what F1 is used for, whether an embedding may order the
+review queue, and whether polygon-minus-ring gets a test of its own on new verdicts (end of §9.2 of
+the spec). The four-arm comparison with `cgm` is not run.
+
 **Review mining (branch `review-mining`, 2026-11-20; the branch ends when the D4.0 delta root is staged).** Spec `data/mining.md`; D4.0 registered as
 `candidate`. Built and tested: `data/mining.py`, `scripts/mine_select.py`, `scripts/mine_stage.py`,
 per-campaign review vocabulary, `build_review_manifest.py --order-col/--append`, a second app on

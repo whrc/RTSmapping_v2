@@ -1522,6 +1522,54 @@ The legacy-name check is regex-based, so it is deliberately blind to a retired n
 | `test_hash_changes_when_a_label_or_the_tile_list_changes` | a changed label checksum or an added tile changes it | real — a hash of `metadata.csv` alone would miss a rewritten label |
 | `test_main_and_holdout_folders_of_a_mined_subset_are_hashed` | files under `main/` and `holdout/` count; `version.json` and `EXTRA/` do not | real |
 
+### [test_eval_postfilter.py](test_eval_postfilter.py)
+
+`scripts/eval_postfilter.py` — the embedding post-filter ablation (`docs/embedding_postfilter.md`). Every test builds a synthetic census: ten regions of about 130 km, three of them hard (6% real), in which the model's confidence and a planted object feature separate real from false equally well everywhere. No network, no real verdicts. The checks of the method itself that spec §4 names are here.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_cell_ids_group_points_by_square` | two points of one 50 km square share a label; the next square and negative coordinates get their own | real |
+| `test_far_from_keeps_only_points_outside_the_buffer` | 9,999 m is inside a 10 km buffer, 10,000 m is not; no test points → everything stays | real |
+| `test_folds_keep_cells_whole_and_buffer_leaves_no_near_neighbour` | no cell is in two folds; in every fold the smallest train–test distance is at least the buffer, and the buffer dropped something | real — the leakage guard of the whole experiment |
+| `test_hard_regions_need_the_false_rate_and_the_count` | exactly 90% false counts, 85% does not; 19 firm polygons are too few; `unsure` and polygons with no ecoregion do not count | real |
+| `test_threshold_removes_real_rts_only_within_the_budget` | 2 of 200 real removed at 99%; false polygons below the lowest real one are removed for free | real — every precision figure is read at this threshold |
+| `test_threshold_keeps_ties_and_polygons_without_a_score` | equal scores are all kept; a polygon with score `+inf` (no embedding) is never removed | real |
+| `test_evaluate_counts_precision_retention_and_unsure` | hand-counted precision, retention, area-weighted retention, kept `unsure`, the second precision, the hard-region share | real |
+| `test_evaluate_reports_where_a_filter_acts` | in a hard region with 4 false and 2 real polygons: 3 false removed, 1 real lost, and an AUROC of 6/8 over its own pairs | real — the figures that show whether a gain comes from hard regions |
+| `test_group_table_counts_each_group` | per group: firm, removed, real lost, precision before and after; `unsure` left out | real |
+| `test_planted_feature_gives_auroc_one_and_shuffled_labels_give_chance` | a feature equal to the label gives out-of-fold AUROC > 0.999; shuffled labels give 0.5 ± 0.04 | real — a leak in the folds would show as AUROC above chance on shuffled labels |
+| `test_within_region_auroc_gives_nothing_to_a_filter_that_only_knows_the_region` | a score that is the region's prior has AUROC > 0.7 over all pairs and exactly 0.5 over same-region pairs | real |
+| `test_equal_treatment_check_flags_the_region_name_and_not_an_object_filter` | F1 plus the region's name gains more than 3 points of precision and loses more than 5 points of the hard regions' real RTS: the check fails it. F1 plus the object feature gains as much and is not failed | real — the check that the user's principle rests on (CLAUDE.md Rule 6) |
+| `test_decide_flags_a_control_that_gives_up_the_hard_regions` | control flagged; F2 stays the baseline; baseline against no filter passes; no candidates | real |
+| `test_decide_does_not_flag_a_control_that_keeps_them` | a control with the same hard-region share as F1 is not flagged | real |
+| `test_decide_drops_coordinates_from_the_baseline_when_f2_fails_the_check` | baseline becomes F1 and the worth-having gain is read on F1 | real |
+| `test_embedding_sets_build_candidates_variants_and_embedding_only` | one candidate per source on the baseline in force; polygon / ring / polygon-minus-ring variants only where a ring exists | real |
+| `test_decide_needs_three_points_and_an_interval_above_zero` | +2.0 points fails; +3.5 passes; +5 with an interval that reaches 0 fails | real |
+| `test_decide_fails_a_candidate_that_gives_up_the_hard_regions` | a large gain does not rescue a failed check | real |
+| `test_decide_reads_polygon_minus_ring_when_polygon_and_ring_fail_the_check` | the one fallback of spec §5, and the gain reported is the variant's | real |
+| `test_decide_gives_a_tie_to_the_cheaper_source_and_a_clear_lead_to_the_leader` | 0.1 point apart → the cheaper source; 7 points apart → the leader | real |
+| `test_attach_embeddings_adds_the_difference_and_keeps_unjudged_polygons` | `d = p − r`; polygons with no file row or no ring get score `+inf`, are counted as not judged and are kept | real |
+
+Not covered: `describe_data`, `summary_markdown` and `main` (file writing and the fold map); they are checked by the real run that fills spec §8–§9. The decision tests use hand-made figures, so they test the rule and not the bootstrap; the equal-treatment test runs the real bootstrap.
+
+### [test_sample_polygon_embeddings.py](test_sample_polygon_embeddings.py)
+
+`scripts/sample_polygon_embeddings.py` — reads AlphaEarth, TESSERA and TerriFi at the census polygons. The tests cover the geometry and the bookkeeping. No network.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_ring_is_the_band_from_10_to_150_m_on_the_ground` | a 100 m square at 70°N: the ring's ground area is the exact area of the 10–150 m band with segmented corners (1.4% under round corners); it starts 10 m from the sides and ends at 150 m | real |
+| `test_ring_has_the_same_ground_size_at_every_latitude` | the ground area of the ring is equal at 50, 62 and 76°N, although Web Mercator stretches the map 2.66 times between them | real — a ring in map units would be 2.7 times too small at 76°N |
+| `test_simplify_drops_the_pixel_steps_and_keeps_the_shape` | a staircase outline of 1.5 m steps drops from over 120 vertices to under 12, moves by at most 2 m and keeps its area within 3% | real |
+| `test_make_chunks_covers_every_row_once_within_both_limits` | requests are contiguous, cover every row once and stay under both limits; one oversized row stands alone | real |
+| `test_parse_means_gives_nan_for_a_region_without_data_and_for_a_missing_polygon` | a masked region and a polygon missing from the answer become NaN; the columns come in a fixed order | real |
+| `test_run_in_parts_saves_finished_requests_and_asks_again_only_for_a_failed_one` | a failed request writes no part file and ends the run with an error after the others are saved; the next run asks only for it | real |
+| `test_pixel_shares_count_the_covered_share_of_each_pixel` | 40% of one pixel and all of another; the shares sum to the shape's area | real |
+| `test_weighted_mean_leaves_out_pixels_without_data` | a pixel with NaN has no weight; with no pixel left the mean is NaN | real |
+| `test_patch_request_holds_the_ring_at_any_rotation` | the window is centred on the ring and holds it at 0, 20, 45 and 70 degrees of rotation | real |
+
+Not covered: the three network readers (`reduce_request`, `tessera_means`, `sample_terrifi`) and `main`. They are checked by the dry runs in spec §9.2: AlphaEarth and TESSERA means were compared with an independent read of the same pixels.
+
 ## Coverage gaps (known)
 
 Deliberately deferred — most are better caught by Tier 2 against real data than by more synthetic fixtures. Don't close these by adding fake tests; address them when real data lands or when a bug motivates it.

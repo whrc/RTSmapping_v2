@@ -1,0 +1,42 @@
+# Embedding post-filter ablation. Spec and decision rule: docs/embedding_postfilter.md.
+# Read by scripts/eval_postfilter.py and scripts/sample_polygon_embeddings.py.
+seed: 42
+
+# Validation (spec §4)
+cell_km: 50          # block size on the north-polar equal-area grid
+buffer_km: 10        # training polygons this close to a test polygon are dropped
+n_splits: 5
+n_boot: 2000         # cell-bootstrap replicates
+
+# Model: the same for every filter (spec §3)
+logreg_C: 1.0
+logreg_max_iter: 5000
+
+# Decision rule (spec §5)
+retention: 0.99                          # the operating point of every filter
+other_retentions: [0.999, 0.998, 0.997, 0.995, 0.98, 0.95]    # reported, decide nothing
+min_gain: 0.03                           # precision above the free baseline
+interval: 0.95
+hard_region:
+  min_false_rate: 0.90
+  min_polygons: 20
+hard_region_also_at: 0.80                # the check is read at this line too
+
+# Regions left out of every fit and score
+exclude_splits: [test_realistic]
+
+# Report bands
+max_prob_edges: [0.40, 0.45, 0.55, 0.65, 0.80, 0.90, 1.0001]
+abs_lat_edges: [45, 60, 65, 70, 75, 90]
+
+# Embedding sampling (spec §6)
+ring_inner_m: 10
+ring_outer_m: 150
+upload_simplify_m: 2          # outlines follow 1-2 m image pixels; a 10 m embedding cannot see them
+year: 2025                    # the rule for the year, and for leaving a source out, is in spec §6
+alphaearth_scale_m: 10
+alphaearth_chunk_coords: 30000   # polygon vertices in one Earth Engine request
+alphaearth_chunk_polygons: 250
+alphaearth_workers: 6
+tessera_chunk_polygons: 100      # polygons in one part file
+tessera_workers: 16

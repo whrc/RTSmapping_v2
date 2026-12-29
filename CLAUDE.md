@@ -80,6 +80,10 @@ This repo follows SSoT standard, if one variable is mentioned multiple places, r
 
 Versions follow this rule too: `versions.yaml` is the SSoT for what every data (`D1.0`) and model (`M1.0`) version and inference epoch means, and holds the numbering scheme. A data id is a list of **subsets** (frozen staged folders, registered there by name; a data id is never written into a path or metadata). Add a new version or subset there **first**, cite it by id (never the old `vX.Y`-style names), and run `python scripts/check_versions.py`.
 
+### Rule 6: One Standard for Every Region
+
+Hard regions (many false positives, few real RTS) and easy regions get the same treatment: one model, one threshold and one rule judge every polygon. No step sorts regions into hard and easy and handles them differently, whether by switching a region off, by a threshold per region, or by a filter that takes the region's name as an input. Selective deletion biases the map, and it loses the real RTS found where none was expected, which is an important finding. Location itself may be an input (coordinates, location embeddings). A method that uses it shows, in one table over all regions, that the hard regions keep their real RTS as well as under a method that cannot know the place; `docs/embedding_postfilter.md` §5 is the worked test.
+
 ## Technical Constraints
 
 - **CRS**: EPSG:3857 everywhere. No exceptions.
