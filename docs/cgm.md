@@ -6,18 +6,18 @@ the block the model is the plain UNet++ and nothing changes. M1.0 (deployed) is 
 here. Whether `cgm` is adopted is decided by the criteria in §6, on whatever data version it is tested.
 It gets a model id (`versions.yaml`) only if it becomes a deployment candidate.
 
-**Status (2026-12-29): IN TEST ON D1.0. `cgm_max_seed42` DOES NOT PASS THE SCREEN; `cgm_avg_seed42`
-IS TRAINED AND NOT SCORED YET.** Code is on `main` (§5). The wave of §7 trained on the G4 stack and
-ended on 2026-12-29. The control passed the re-baseline of the stack (§8.1), and its three seeds
-are scored (§8.3). `cgm_avg_seed42` ended at a PR-AUC of 0.8039, which is 0.110 below the control
-and too far for the lock (§8.1). Its scoring needs the VM, which waits for Spot capacity.
-`cgm_max_seed42` against the control at the same seed: 105 FP objects at matched recall against 94,
-where the screen asks for 73 or fewer; an E2 AUROC of 0.8396 against 0.8215, where the screen asks
-for 0.8475; a PR-AUC of 0.8403 against 0.9134, which is too far for the lock. The gate is shut on
-16 of the 98 positive validation tiles, and that is 83 % of the PR-AUC gap (§8.2). Read after the
-scores were seen (§8.4): in E1 nearly every FP object of every run is on a positive tile, so E1
-cannot show what a tile gate removes; on the map's polygons the gate is shut on 33 % of the false
-ones and on 1.6 % of the real ones. The details are in §8.
+**Status (2026-12-29): TESTED ON D1.0. NEITHER `cgm_max_seed42` NOR `cgm_avg_seed42` PASSES THE
+SCREEN.** Code is on `main` (§5). The wave of §7 trained on the G4 stack and ended on 2026-12-29.
+The control passed the re-baseline of the stack (§8.1), and its three seeds are scored (§8.3).
+Each `cgm` run is read against the control at the same seed, at matched recall. `cgm_max_seed42`
+has 105 FP objects against 94, where the screen asks for 73 or fewer, and an E2 AUROC of 0.8396
+against 0.8215, where the screen asks for 0.8475. `cgm_avg_seed42` has an E2 AUROC of 0.8636,
+which meets the screen, and 234 FP objects, which does not. Their PR-AUC is 0.8403 and 0.8039
+against 0.9134, which is too far for the lock. The gate is shut on 16 and on 27 of the 98 positive
+validation tiles, and that is 83 % and 69 % of the PR-AUC gap (§8.2). Read after the scores were
+seen (§8.4): in E1 nearly every FP object of every run is on a positive tile, so E1 cannot show
+what a tile gate removes; on the map's polygons the gate is shut on 33 % and 52 % of the false
+ones and on 1.6 % and 6.6 % of the real ones. M1.0 continues unchanged. The details are in §8.
 (The work was done on the branch `v3-cgm`, now merged and deleted; "v3" meant nothing under the version
 scheme, so the name was dropped.)
 
@@ -615,11 +615,38 @@ gate there, as the change of 08:58 UTC expected.
 By the rule above, the follow-up that fits is a gate that holds on new regions. §8.4 shows on
 which tiles the gate is shut.
 
+**Result for `cgm_avg_seed42`, 2026-12-29.** Its best checkpoint is the one of epoch 40 (§8.1).
+The PR-AUC of the model's output in this pass, 0.8081, equals what the run logged at epoch 40.
+
+| output | PR-AUC | at 5 / 10 / 20 negative tiles for each positive tile |
+|---|---:|---|
+| control at seed 42, best checkpoint (epoch 35) | 0.9085 | 0.9133 / 0.9080 / 0.9041 |
+| 1. `cgm_avg`, the model's output | 0.8081 | 0.8102 / 0.8075 / 0.8065 |
+| 2. `cgm_avg`, the gate open on the positive tiles | 0.8777 | 0.8794 / 0.8772 / 0.8766 |
+| 3. `cgm_avg`, before the gate | 0.3628 | 0.4583 / 0.3736 / 0.2790 |
+
+| gate value σ(z) | tiles | below 0.5 | below 0.1 | at 5 % | at 25 % | median | at 75 % | at 95 % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| positive tiles | 98 | 27 | 16 | 0.004 | 0.431 | 0.998 | 1.0000 | 1.0000 |
+| negative tiles | 2,053 | 2,051 | 2,047 | 9.0 × 10⁻⁵ | 2.2 × 10⁻⁴ | 4.0 × 10⁻⁴ | 7.3 × 10⁻⁴ | 0.0023 |
+
+The control is 0.1004 above the model's output. Output 2 minus output 1 is 0.0696, which is 69 %
+of the gap. The control minus output 2 is 0.0308.
+
+**Reading 1 is again most of the gap, and both parts are larger than for `cgm_max`** (0.0605 and
+0.0125 there). The gate of `cgm_avg` is shut on 27 of the 98 positive tiles, against 16. With the
+gate right on every positive tile its output is 0.8777, which is 0.018 below that of `cgm_max`
+(0.8960). Both gates are right on nearly every negative tile (2,051 and 2,052 of the 2,053), so
+the 0.018 is read as a weaker dense output on the positive tiles. The two were not measured apart.
+Output 3 is 0.36 and falls from 0.46 to 0.28 as negative tiles are added, so the dense output of
+`cgm_avg` relies on the gate on the negative tiles too.
+
 ### 8.3 Scoring (§7 steps 4 and 5)
 
-Every run is scored on `rts-train`, next to the run that trains. The scoring commit is `7063aee`.
-The control at seed 42 was scored at `764c550`; between the two commits only the `gate` command
-changed.
+Every run is scored on `rts-train`. The scoring commit is `7063aee`. The control at seed 42 was
+scored at `764c550`; between the two commits only the `gate` command changed. The first four runs
+were scored next to the run that trained. `cgm_avg` was scored after the wave, on the VM started
+by hand for it ([gpu_operations.md](../computing/gpu_operations.md) §3.6).
 
 | run | scored | E1 tiles | E2 polygons | with no imagery |
 |---|---|---:|---:|---:|
@@ -627,6 +654,7 @@ changed.
 | `ctrl43` (`aug_trivialaugment_deploy_g4_seed43`) | 2026-12-28 | 2,151 | 2,050 | 0 |
 | `ctrl44` (`aug_trivialaugment_deploy_g4_seed44`) | 2026-12-28 | 2,151 | 2,050 | 0 |
 | `cgm_max` (`cgm_max_seed42`) | 2026-12-28 | 2,151 | 2,050 | 0 |
+| `cgm_avg` (`cgm_avg_seed42`) | 2026-12-29 | 2,151 | 2,050 | 0 |
 
 **The control's point.** §6 reads it from the control at seed 42 alone, so it does not wait for the
 other seeds. A trial of `control` with that one run, on the full grid, gave it on 2026-12-28:
@@ -697,40 +725,61 @@ control, where the screen asks for fewer. Its E2 AUROC is above the control's at
 less than the screen asks for, and it lies inside the range of the three control seeds (0.7828 to
 0.8461).
 
-The E2 AUROC of `cgm_max` in each val region, next to the control at the same seed:
+**`cgm_avg_seed42` against `ctrl42`** (`score`, `arm` and `gate`, 2026-12-29; `arm` took 14 min):
 
-| val region | `rts` | `false` | `ctrl42` | `cgm_max` |
-|---|---:|---:|---:|---:|
-| Canadian Low Arctic tundra | 857 | 561 | 0.8215 | 0.8396 |
-| Northeast Siberian coastal tundra | 55 | 157 | 0.6973 | 0.6921 |
-| Beringia lowland tundra | 11 | 37 | 0.7776 | 0.9091 |
-| Interior Alaska–Yukon lowland taiga | 5 | 232 | 0.8996 | 0.7448 |
-| Novosibirsk Islands Arctic desert | 3 | 132 | 0.6881 | 0.7096 |
-| pairs from the same region | | | 0.8194 | 0.8368 |
-| all polygons, pooled | 931 | 1,119 | 0.7949 | 0.8175 |
+| | `ctrl42` | `cgm_avg` | change | the screen asks for |
+|---|---:|---:|---:|---|
+| threshold at matched recall | 0.40 | 0.31 | | |
+| objects found, of 121 | 81 | 81 | | at least 81 |
+| FP objects | 94 | 234 | +140 | at most 73 |
+| FP objects per 1,000 tiles | 43.70 | 108.79 | +65.09 | a drop of at least 9.33 |
+| E2 AUROC, Canadian Low Arctic tundra | 0.8215 | 0.8636 | +0.0421 | a gain of at least 0.0260 |
+| E2 AUROC, pairs from the same region | 0.8194 | 0.8597 | +0.0403 | |
+| best smoothed PR-AUC | 0.9134 | 0.8039 | −0.1095 | the lock: at most 0.01 below |
 
-**Checked by a second method (2026-12-28).** The objects of the four scored runs at their matched
-points were counted again, tile by tile, with `object_counts` (`posthoc_fp_split.py`, §8.4). The
-E2 AUROC of each run in each region was counted again over all pairs of a real and a false polygon
-(`check_e2_auroc.py`, next to the scores). Both give the figures of `control` and `arm`.
+**`cgm_avg_seed42` does not pass the screen.** §6 asks for both criteria, and it meets one. Its E2
+AUROC is 0.0421 above the control's at the same seed, where the screen asks for 0.0260, and it is
+0.0175 above the highest of the three control seeds (0.8461). But at matched recall it has 234 FP
+objects, two and a half times the control's 94, where the screen asks for 73 or fewer. §8.4 shows
+where they are.
+
+The E2 AUROC of the two `cgm` runs in each val region, next to the control at the same seed:
+
+| val region | `rts` | `false` | `ctrl42` | `cgm_max` | `cgm_avg` |
+|---|---:|---:|---:|---:|---:|
+| Canadian Low Arctic tundra | 857 | 561 | 0.8215 | 0.8396 | 0.8636 |
+| Northeast Siberian coastal tundra | 55 | 157 | 0.6973 | 0.6921 | 0.6709 |
+| Beringia lowland tundra | 11 | 37 | 0.7776 | 0.9091 | 0.8698 |
+| Interior Alaska–Yukon lowland taiga | 5 | 232 | 0.8996 | 0.7448 | 0.6879 |
+| Novosibirsk Islands Arctic desert | 3 | 132 | 0.6881 | 0.7096 | 0.7601 |
+| pairs from the same region | | | 0.8194 | 0.8368 | 0.8597 |
+| all polygons, pooled | 931 | 1,119 | 0.7949 | 0.8175 | 0.8430 |
+
+**Checked by a second method (2026-12-28, and 2026-12-29 with `cgm_avg`).** The objects of each
+scored run at its matched point were counted again, tile by tile, with `object_counts`
+(`posthoc_fp_split.py`, §8.4). The E2 AUROC of each run in each region was counted again over all
+pairs of a real and a false polygon (`check_e2_auroc.py`, next to the scores). Both give the
+figures of `control` and `arm`, for all five runs.
 
 **Equal-treatment report (§6).** The control keeps a polygon whose score reaches its threshold of
-0.40, and that keeps 885 of the 931 real polygons. `cgm_max` keeps 885 at a threshold of 0.274. Of
-the 8 real RTS in the two val regions that are at least 90 % false, the control keeps 8 and
-`cgm_max` keeps 6. The two that `cgm_max` loses are named, by `rts_id`, in `arm_cgm_max.json`
-next to the scores. Eight polygons are too few for a test, so by §6 the loss is shown to the user,
-who decides. The threshold of 0.274 keeps 95 % of the real polygons. §8.4 reads the same eight
-polygons at thresholds that keep more.
+0.40, and that keeps 885 of the 931 real polygons. `cgm_max` keeps 885 at a threshold of 0.274,
+and `cgm_avg` at a threshold of 0.0265. Of the 8 real RTS in the two val regions that are at least
+90 % false, the control keeps 8, `cgm_max` keeps 6 and `cgm_avg` keeps 7. The one that `cgm_avg`
+loses is one of the two that `cgm_max` loses. The lost polygons are named, by `rts_id`, in
+`arm_cgm_max.json` and `arm_cgm_avg.json` next to the scores. Eight polygons are too few for a
+test, so by §6 the loss is shown to the user, who decides. These thresholds keep 95 % of the real
+polygons. §8.4 reads the same eight polygons at thresholds that keep more.
 
-### 8.4 Where the gate acts (read after the scores were seen, 2026-12-28)
+### 8.4 Where the gate acts (read after the scores were seen, 2026-12-28 and 2026-12-29)
 
 These readings were chosen after the scores of `cgm_max` were seen, to find why it has more FP
-objects in E1 while its E2 AUROC is higher. They do not enter the screen or the lock, and they
-rest on one `cgm` seed. Four scripts made them from the scores of §8.3 (`e1_<run>.npz`,
-`e2_<run>.csv`, `gate_cgm_max.csv`): `posthoc_fp_split.py`, `posthoc_by_region.py`,
-`posthoc_e2_low.py` and `posthoc_e2_filter.py`. They are kept next to the scores, in
-`gs://rts-arctic-us/runs/D1.0/cgm_eval/`. The `e1` files are on the disk of `rts-train` only, and
-`score` writes them again in 30 s a run.
+objects in E1 while its E2 AUROC is higher. On 2026-12-29 the same scripts ran again with
+`cgm_avg` added. The readings do not enter the screen or the lock, and they rest on one seed of
+each `cgm` run. Four scripts made them from the scores of §8.3 (`e1_<run>.npz`, `e2_<run>.csv`,
+`gate_<run>.csv`): `posthoc_fp_split.py`, `posthoc_by_region.py`, `posthoc_e2_low.py` and
+`posthoc_e2_filter.py`. A fifth, `posthoc_gate_overlap.py`, compares the gates of the two `cgm`
+runs tile by tile. They are kept next to the scores, in `gs://rts-arctic-us/runs/D1.0/cgm_eval/`.
+The `e1` files are on the disk of `rts-train` only, and `score` writes them again in 30 s a run.
 
 **E1: the FP objects are on the positive tiles.** Each run at its matched point of §8.3. A positive
 tile has an RTS pixel in its label.
@@ -741,6 +790,7 @@ tile has an RTS pixel in its label.
 | `ctrl43` | 99 | 89 | 10 |
 | `ctrl44` | 62 | 62 | 0 |
 | `cgm_max` | 105 | 103 | 2 |
+| `cgm_avg` | 234 | 229 | 5 |
 
 At the control's point the control has 0 to 10 FP objects on the negative tiles. A tile gate
 removes FP objects by shutting negative tiles, so in E1 it can remove 4 at seed 42, and the screen
@@ -749,80 +799,136 @@ positive tiles, where the gate is meant to stay open. The criterion was fixed be
 known, and it stays for this test. A later test of a tile gate needs negative tiles on which the
 control has FP objects.
 
+Neither `cgm` run has an FP object on a negative tile whose gate is shut. The 2 of `cgm_max` are
+on the one negative tile where its gate is open, and the 5 of `cgm_avg` on the two where its gate
+is open.
+
 **E1: where the gate is shut on positive tiles.** Objects are the ground-truth objects of at
 least 600 px, and "found" is read at each run's matched point.
 
-| val region | positive tiles | with the gate below 0.5 | objects | on those tiles | found by `ctrl42` / `ctrl43` / `ctrl44` | found by `cgm_max` |
-|---|---:|---:|---:|---:|---|---:|
-| Canadian Low Arctic tundra | 87 | 12 | 107 | 16 | 78 / 76 / 80 | 78 |
-| Northeast Siberian coastal tundra | 9 | 4 | 12 | 4 | 1 / 3 / 1 | 4 |
-| Beringia lowland tundra | 2 | 0 | 2 | 0 | 2 / 2 / 2 | 2 |
-| all | 98 | 16 | 121 | 20 | 81 / 81 / 83 | 84 |
+| val region | positive tiles | with the gate below 0.5, `cgm_max` / `cgm_avg` | objects | on those tiles, `cgm_max` / `cgm_avg` | found by `ctrl42` / `ctrl43` / `ctrl44` | found by `cgm_max` / `cgm_avg` |
+|---|---:|---|---:|---|---|---|
+| Canadian Low Arctic tundra | 87 | 12 / 21 | 107 | 16 / 27 | 78 / 76 / 80 | 78 / 77 |
+| Northeast Siberian coastal tundra | 9 | 4 / 6 | 12 | 4 / 9 | 1 / 3 / 1 | 4 / 2 |
+| Beringia lowland tundra | 2 | 0 / 0 | 2 | 0 / 0 | 2 / 2 / 2 | 2 / 2 |
+| all | 98 | 16 / 27 | 121 | 20 / 36 | 81 / 81 / 83 | 84 / 81 |
 
 Interior Alaska–Yukon lowland taiga and Novosibirsk Islands Arctic desert have no positive tile
 in Val-Realistic (346 and 49 negative tiles). So E1 says nothing about the real RTS of the two
 regions that are at least 90 % false.
 
-The 16 tiles with a shut gate hold 20 objects. `cgm_max` finds none of them, and the three control
-seeds find 4, 3 and 5. So the gate is shut where the control also finds few objects: 15 to 25 %
-there, against 67 % on all tiles. On the other 82 positive tiles `cgm_max` finds 84 of the 101
-objects with 103 FP objects, and `ctrl42` finds 77 with 87 FP objects. With 20 objects out of
-reach, `cgm_max` needs 81 of those 101 to reach *R*. That may be why it has more FP objects at
-matched recall. It was not tested.
+The 16 tiles on which the gate of `cgm_max` is shut hold 20 objects. `cgm_max` finds none of them,
+and the three control seeds find 4, 3 and 5. So the gate is shut where the control also finds few
+objects: 15 to 25 % there, against 67 % on all tiles. On the other 82 positive tiles `cgm_max`
+finds 84 of the 101 objects with 103 FP objects, and `ctrl42` finds 77 with 87 FP objects. With 20
+objects out of reach, `cgm_max` needs 81 of those 101 to reach *R*.
+
+The 27 tiles on which the gate of `cgm_avg` is shut hold 36 objects. `cgm_avg` finds none of them,
+and the three control seeds find 12, 10 and 13 (28 to 36 %). On the other 71 positive tiles
+`cgm_avg` finds 81 of the 85 objects with 229 FP objects, and `ctrl42` finds 69 with 80 FP
+objects. With 36 objects out of reach, `cgm_avg` needs 81 of those 85 to reach *R*. Its threshold
+falls to 0.31 for that, and 64 of the 71 tiles then have an FP object.
+
+So the more objects the gate puts out of reach, the lower the threshold at matched recall and the
+more FP objects: 20 objects, a threshold of 0.40 and 105 FP objects for `cgm_max`; 36 objects,
+0.31 and 234 for `cgm_avg`. The two runs fit this reading. It was not tested, because no run was
+counted at a threshold other than its matched one. §8.2 also reads the dense output of `cgm_avg`
+as the weaker one on the positive tiles, so part of its FP objects may come from there.
+
+**The two gates are shut on nearly the same positive tiles** (`posthoc_gate_overlap.py`). Of the
+16 positive tiles of `cgm_max`, 15 are among the 27 of `cgm_avg`. The tiles with a shut gate hold
+less RTS: the median is 2,926 RTS pixels on the 16 and 3,819 on the 27, against 9,593 on the 70
+positive tiles where both gates are open.
+
+| RTS pixels in the tile's label | positive tiles | gate shut, `cgm_max` | gate shut, `cgm_avg` |
+|---|---:|---:|---:|
+| under 600 | 2 | 2 | 2 |
+| 600 to 1,999 | 13 | 3 | 6 |
+| 2,000 to 9,999 | 45 | 9 | 15 |
+| 10,000 and more | 38 | 2 | 4 |
+
+The two runs share their seed and differ in the pooling. So the tiles on which the gate fails
+depend little on the pooling. Whether they depend on the seed was not tested.
 
 **E2: the gate on the map's polygons.** The E2 score is the highest probability inside a polygon,
 and `cgm` multiplies every probability of a tile by the tile's gate value. The three control seeds
-score no real polygon below 0.05, and 3, 10 and 15 false ones. So a score below 0.05 from
-`cgm_max` is read as a shut gate. The gate values of the E2 tiles were not saved.
+score no real polygon below 0.05, and 3, 10 and 15 false ones. So a score below 0.05 from a `cgm`
+run is read as a shut gate. The gate values of the E2 tiles were not saved.
 
-| val region | `rts` | `cgm_max` below 0.05 | `false` | `cgm_max` below 0.05 |
-|---|---:|---:|---:|---:|
-| Canadian Low Arctic tundra | 857 | 12 | 561 | 198 |
-| Northeast Siberian coastal tundra | 55 | 3 | 157 | 52 |
-| Beringia lowland tundra | 11 | 0 | 37 | 22 |
-| Interior Alaska–Yukon lowland taiga | 5 | 0 | 232 | 58 |
-| Novosibirsk Islands Arctic desert | 3 | 0 | 132 | 37 |
-| all | 931 | 15 | 1,119 | 367 |
+| val region | `rts` | below 0.05, `cgm_max` / `cgm_avg` | `false` | below 0.05, `cgm_max` / `cgm_avg` |
+|---|---:|---|---:|---|
+| Canadian Low Arctic tundra | 857 | 12 / 47 | 561 | 198 / 305 |
+| Northeast Siberian coastal tundra | 55 | 3 / 11 | 157 | 52 / 79 |
+| Beringia lowland tundra | 11 | 0 / 1 | 37 | 22 / 28 |
+| Interior Alaska–Yukon lowland taiga | 5 | 0 / 1 | 232 | 58 / 104 |
+| Novosibirsk Islands Arctic desert | 3 | 0 / 1 | 132 | 37 / 69 |
+| all | 931 | 15 / 61 | 1,119 | 367 / 585 |
 
-The gate is shut on 33 % of the false polygons of the map and on 1.6 % of the real ones. In the
-two regions that are at least 90 % false it is shut on 26 % of the false polygons (95 of 364) and
-on none of the 8 real ones. In the other three regions it is shut on 36 % (272 of 755). So the
-shut gate does not remove more in the hard regions than elsewhere.
+The gate of `cgm_max` is shut on 33 % of the false polygons of the map and on 1.6 % of the real
+ones. In the two regions that are at least 90 % false it is shut on 26 % of the false polygons (95
+of 364) and on none of the 8 real ones. In the other three regions it is shut on 36 % (272 of
+755). So the shut gate does not remove more in the hard regions than elsewhere.
+
+The gate of `cgm_avg` is shut on more of both: 52 % of the false polygons and 6.6 % of the real
+ones. In the two hard regions it is shut on 48 % of the false polygons (173 of 364), against 55 %
+in the other three (412 of 755), so it does not remove more false polygons there either. But it is
+shut on 2 of the 8 real RTS of the hard regions, against 6.4 % of the real ones elsewhere (59 of
+923). Eight polygons are too few to tell the two rates apart: at 6.4 %, 2 or more of 8 come about
+one time in eleven.
 
 **E2 read as a filter.** A filter keeps a polygon whose score reaches one threshold, the same in
 every region. The threshold is set to keep a given share of the 931 real polygons. The table gives
 the false polygons that it removes, of 1,119. `max_prob` is the confidence that the 2025 map
 itself gives the polygon.
 
-| share of the real polygons kept | `max_prob` | `ctrl42` | `ctrl43` | `ctrl44` | `cgm_max` |
-|---|---:|---:|---:|---:|---:|
-| 99.5 % | 122 | 139 | 117 | 202 | 182 |
-| 99 % | 218 | 189 | 247 | 240 | 315 |
-| 98 % | 347 | 225 | 331 | 346 | 433 |
-| 95 % | 482 | 410 | 455 | 465 | 575 |
-| precision after the filter at 99 % (45.4 % with no filter) | 50.6 % | 49.8 % | 51.4 % | 51.2 % | 53.4 % |
-| real RTS lost in the two hard regions, of 8, at 99.5 / 99 / 98 / 95 % | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 1 / 1 / 1 / 1 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 2 |
+| share of the real polygons kept | `max_prob` | `ctrl42` | `ctrl43` | `ctrl44` | `cgm_max` | `cgm_avg` |
+|---|---:|---:|---:|---:|---:|---:|
+| 99.5 % | 122 | 139 | 117 | 202 | 182 | 210 |
+| 99 % | 218 | 189 | 247 | 240 | 315 | 262 |
+| 98 % | 347 | 225 | 331 | 346 | 433 | 349 |
+| 95 % | 482 | 410 | 455 | 465 | 575 | 507 |
+| precision after the filter at 99 % (45.4 % with no filter) | 50.6 % | 49.8 % | 51.4 % | 51.2 % | 53.4 % | 51.8 % |
+| real RTS lost in the two hard regions, of 8, at 99.5 / 99 / 98 / 95 % | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 1 / 1 / 1 / 1 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 2 | 1 / 1 / 1 / 1 |
 
 From 99 % to 95 % `cgm_max` removes more false polygons than each control seed and than the map's
 own confidence. At 99.5 % it is inside the control's range. Of the 8 real RTS of the hard regions
 it loses none down to 98 %, and 2 at 95 %, which is the threshold of the equal-treatment report
-(§8.3). Three things limit this reading: it is one `cgm` seed against three control seeds, it was
-chosen after the scores were seen, and each threshold is read on the polygons that it is applied
-to. It is a reason to look further, and it is not a result of the test.
+(§8.3).
+
+`cgm_avg` removes a few more false polygons than the best control seed at every share (210 against
+202, 262 against 247, 349 against 346, 507 against 465), and fewer than `cgm_max` from 99 % down.
+It loses one of the 8 real RTS of the hard regions at every share, as `ctrl43` does. So the run
+with the higher E2 AUROC (0.8636 against 0.8396) is the weaker filter where nearly all real
+polygons must be kept. Its gate is shut on 61 real polygons, against 15. A threshold that keeps
+99 % of the real ones then has to go down to 0.004, and only 262 of the 585 false polygons with a
+shut gate lie below it.
+
+Three things limit this reading: it is one seed of each `cgm` run against three control seeds, it
+was chosen after the scores were seen, and each threshold is read on the polygons that it is
+applied to. It is a reason to look further, and it is not a result of the test.
 
 **What the readings say together.**
 
-- The gate separates tiles as it was built to. It is shut on 2,052 of the 2,053 negative val
-  tiles, and on a third of the map's false polygons against 1.6 % of the real ones.
+- The gate separates tiles as it was built to, with either pooling. It is shut on 2,052
+  (`cgm_max`) and 2,051 (`cgm_avg`) of the 2,053 negative val tiles. On the map's polygons it is
+  shut on 33 % and 52 % of the false ones, against 1.6 % and 6.6 % of the real ones.
 - E1 cannot show that, because the control has almost no FP object on the negative val tiles.
-- The cost is on the positive tiles. The gate is shut on 16 of the 98, and that is 83 % of the
-  PR-AUC gap (§8.2).
+- The cost is on the positive tiles. The gate is shut on 16 and on 27 of the 98, on nearly the
+  same tiles in both runs, and that is 83 % and 69 % of the PR-AUC gap (§8.2). At matched recall
+  the objects on those tiles have to be made up on the other tiles, at a lower threshold. That
+  fits the higher counts of FP objects, and it was not tested.
+- Average pooling costs more than max pooling: in PR-AUC (−0.110 against −0.073), in positive
+  tiles with a shut gate (27 against 16), in real polygons of the map with a shut gate (6.6 %
+  against 1.6 %) and in FP objects at matched recall (234 against 105). Its E2 AUROC is the higher
+  one (0.8636 against 0.8396). Each is one seed, and the control's seeds span 0.063 in E2 AUROC,
+  so the order of the two in E2 is not settled.
 - The design of §5 makes that cost final. The dense output is trained through the gate and does
   not hold without it (output 3 of §8.2), so the gate cannot be opened or weakened after training.
 
-**What is open.** By §6 the fail is a recorded finding, and M1.0 continues unchanged.
-`cgm_avg_seed42` is not scored yet. Whether `cgm` gets another run is the user's decision, and no
-such run is part of this wave. Two designs fit what the readings show:
+**What is open.** By §6 each fail is a recorded finding, and M1.0 continues unchanged. Neither
+`cgm` run passes its screen and no embedding passes its rule, so the comparison of the four arms
+(`docs/embedding_postfilter.md` §10, PR #66) is not run. Whether `cgm` gets another run is the
+user's decision, and no such run is part of this wave. Two designs fit what the readings show:
 
 1. A gate that holds on the positive tiles of new regions: more regularisation of the head, or a
    floor under the gate value. It is the follow-up that the rule of §8.2 names.
