@@ -166,10 +166,11 @@ the three G4 control runs, never with M1.0's score (ledger, run table). The firs
 preemption and two stockouts: its five runs needed 22 h of VM time and 31 h from the launch to the
 end (`computing/infrastructure.md` §3a).
 
-`cgm` on D1.0 (`docs/cgm.md` §8; ledger family E): `cgm_max_seed42` does not pass the screen, and
-both `cgm` runs end far below the control in PR-AUC, so neither can reach the lock.
-`cgm_avg_seed42` is not scored yet, because the VM waits for Spot capacity. M1.0 continues
-unchanged. Open: whether `cgm` gets another run, and in which design (`docs/cgm.md` §8.4).
+`cgm` on D1.0 (`docs/cgm.md` §8; ledger family E): neither `cgm_max_seed42` nor `cgm_avg_seed42`
+passes the screen, and both end far below the control in PR-AUC, so neither can reach the lock.
+The comparison of the four arms with the embedding post-filter is therefore not run. M1.0
+continues unchanged. Open: whether `cgm` gets another run, and in which design (`docs/cgm.md`
+§8.4).
 
 **Compute after PDG — plan adopted 2026-11-19.** Runbook `computing/gpu_operations.md`; prices,
 quota and the cost model `computing/infrastructure.md` §3a/§5. Decisions (2026-11-18): no fixed
