@@ -18,6 +18,8 @@ against `false`. Every run is read the same way: temperature 1, no test-time aug
     # 4. The `cgm` runs, only after the result of step 3 stands in docs/cgm.md.
     python scripts/eval_cgm.py arm --runs cgm_max_seed42 cgm_avg_seed42 --polygons e2_polygons.gpkg \
         --dir /outputs/D1.0/cgm_eval
+    #    For a `tile_filter` run (docs/tile_filter.md) step 2 also writes tile_<name>.csv, the tile score of each
+    #    polygon's tile, and step 5 gives the tile score of each val tile.
     # 5. The gate check of docs/cgm.md §8.2, also only after step 3. Training image, one GPU.
     python scripts/eval_cgm.py gate --run cgm_max=/outputs/D1.0/runs/<name> --dir /outputs/D1.0/cgm_eval
 """
@@ -287,14 +289,15 @@ def gate_pass(model, loader, cfg: dict, device) -> tuple[dict, pd.DataFrame]:
         is the dense output on the tiles with an RTS pixel in the label and the gated output
         on the others, so the gate acts only where it should close. ``tiles`` has one row
         per tile: ``tile_id``, ``n_pos_px``, ``gate``. For a plain model ``tiles`` is empty.
+        A `tile_filter` model has the output only, and ``gate`` is its tile score, which gates nothing.
     """
     import torch
 
     from inference.predictor import _autocast
-    from models.segmentation import ExistenceGate, gate_logits
+    from models.segmentation import ExistenceGate, TileWiseFilter, gate_logits
     from training.metrics import ValidationAccumulator
 
-    gated = isinstance(model, ExistenceGate)
+    gated, scored = isinstance(model, ExistenceGate), isinstance(model, TileWiseFilter)
     acc = {"output": ValidationAccumulator(cfg)}
     if gated:
         acc["before_gate"] = ValidationAccumulator(cfg)
@@ -309,12 +312,14 @@ def gate_pass(model, loader, cfg: dict, device) -> tuple[dict, pd.DataFrame]:
                     logits = gate_logits(dense, z)
                 else:
                     logits = model(images)
+                    z = model.last_tile_logit if scored else None
             acc["output"].update(logits.float(), labels, batch["tile_id"])
+            n_pos = (labels == 1).flatten(1).sum(dim=1)
             if gated:
-                n_pos = (labels == 1).flatten(1).sum(dim=1)
                 opened = torch.where((n_pos > 0)[:, None, None, None], dense.float(), logits.float())
                 acc["before_gate"].update(dense.float(), labels, batch["tile_id"])
                 acc["gate_open_on_positive_tiles"].update(opened, labels, batch["tile_id"])
+            if gated or scored:
                 rows += zip(batch["tile_id"], n_pos.tolist(), torch.sigmoid(z.float()).reshape(-1).tolist())
     metrics = {k: a.compute() for k, a in acc.items()}
     return metrics, pd.DataFrame(rows, columns=["tile_id", "n_pos_px", "gate"])
@@ -370,6 +375,7 @@ def _score(args: argparse.Namespace) -> None:
     from inference.runner import _collate, _make_loader
     from inference.s2_index import load_s2_index
     from inference.tiles import InferenceTileDataset
+    from models.segmentation import TileWiseFilter
     from scripts.calibrate import load_checkpoint
     from scripts.tune_object_operating_point import collect_ensemble_probs
     from utils.config import load_config
@@ -424,6 +430,7 @@ def _score(args: argparse.Namespace) -> None:
     loader = _make_loader(dataset, cfg["batch_size"], cfg["num_workers"], _collate)
     models = {n: load_checkpoint(build[n], ckpt[n], device) for n in runs}
     scores: dict[str, dict[int, float]] = {n: {} for n in runs}
+    tile_logits: dict[str, dict[int, float]] = {n: {} for n, m in models.items() if isinstance(m, TileWiseFilter)}
     with torch.no_grad():
         for batch in loader:
             ids = [int(t) for t in batch["tile_id"]]
@@ -433,12 +440,16 @@ def _score(args: argparse.Namespace) -> None:
             for name, model in models.items():
                 probs = predict_probs(model, images, temperature=1.0, tta="none",
                                       precision=precision).cpu().numpy()
+                if name in tile_logits:  # of the forward pass that predict_probs just made (no TTA)
+                    tile_logits[name].update(zip(ids, model.last_tile_logit.float().reshape(-1).tolist()))
                 for i, t in enumerate(ids):
                     scores[name][t] = float(probs[i][masks[i]].max()) if masks[i].any() else float("nan")
     for name in runs:
         s = pd.Series(scores[name], name="score").rename_axis("rts_id").sort_index()
         s.to_csv(out / f"e2_{name}.csv")
         logger.info("E2 %s: %d polygons scored, %d with no imagery inside", name, len(s), int(s.isna().sum()))
+    for name, by_id in tile_logits.items():
+        pd.Series(by_id, name="tile_logit").rename_axis("rts_id").sort_index().to_csv(out / f"tile_{name}.csv")
 
 
 def _control(args: argparse.Namespace) -> None:
@@ -508,6 +519,7 @@ def _arm(args: argparse.Namespace) -> None:
 def _gate(args: argparse.Namespace) -> None:
     import torch
 
+    from models.segmentation import tile_head_cfg
     from scripts.calibrate import build_val_loader, load_checkpoint
     from utils.config import load_config
 
@@ -528,12 +540,14 @@ def _gate(args: argparse.Namespace) -> None:
                 f"{metrics['output']['val_realistic_pr_auc_geomean']:.4f}")
         if len(tiles):
             result["gate"] = gate_summary(tiles["gate"].to_numpy(), tiles["n_pos_px"].to_numpy(),
-                                          int(cfg["model"]["cgm"].get("min_pos_px", 50)))
+                                          int(tile_head_cfg(cfg["model"]).get("min_pos_px", 50)))
             tiles.to_csv(out / f"gate_{name}.csv", index=False)
             pos, neg = result["gate"]["positive"], result["gate"]["negative"]
             auc = {k: m["val_realistic_pr_auc_geomean"] for k, m in metrics.items()}
-            line += (f", with the gate open on the positive tiles {auc['gate_open_on_positive_tiles']:.4f}, "
-                     f"before the gate {auc['before_gate']:.4f}; gate value below 0.5 on {pos['below_0.5']} of "
+            if "before_gate" in auc:
+                line += (f", with the gate open on the positive tiles {auc['gate_open_on_positive_tiles']:.4f}, "
+                         f"before the gate {auc['before_gate']:.4f}")
+            line += (f"; tile score below 0.5 on {pos['below_0.5']} of "
                      f"{pos['n']} positive tiles and on {neg['below_0.5']} of {neg['n']} negative tiles")
         (out / f"gate_{name}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         logger.info(line)

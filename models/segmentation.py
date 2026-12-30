@@ -175,6 +175,47 @@ class ExistenceGate(nn.Module):
         return gate_logits(mask, z)
 
 
+class TileWiseFilter(nn.Module):
+    """`tile_filter`: a tile-level existence score next to the segmentation, as a second output.
+
+    Wraps an smp model built with ``aux_params``, which returns ``(mask, z)``. The output is
+    the dense logits as they are, so the contract stays one (B, 1, H, W) logit map. ``z``,
+    the tile logit of the last forward, is kept in ``last_tile_logit`` (a plain attribute,
+    not in ``state_dict``): the tile loss in scripts/train.py trains it, and a filter on the
+    polygons reads it after the map is drawn. Unlike ``ExistenceGate`` it never enters the
+    dense output or the dense loss; the two outputs share only the encoder. Spec: docs/tile_filter.md.
+    """
+
+    def __init__(self, base: nn.Module):
+        super().__init__()
+        self.base = base
+        self.last_tile_logit: torch.Tensor | None = None
+
+    @property
+    def encoder(self) -> nn.Module:
+        return self.base.encoder
+
+    @property
+    def segmentation_head(self) -> nn.Module:
+        return self.base.segmentation_head
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        mask, z = self.base(x)
+        self.last_tile_logit = z
+        return mask
+
+
+def tile_head_cfg(model_cfg: dict) -> dict | None:
+    """The block that switches the tile head on: `model.cgm` or `model.tile_filter` (None = no head).
+
+    Raises:
+        ValueError: Both blocks are set.
+    """
+    if model_cfg.get("cgm") is not None and model_cfg.get("tile_filter") is not None:
+        raise ValueError("set model.cgm or model.tile_filter, not both: they use the same tile head differently")
+    return model_cfg.get("cgm") if model_cfg.get("cgm") is not None else model_cfg.get("tile_filter")
+
+
 class _DualEncoder(nn.Module):
     """Shared scaffold for F3/F5 heavy fusion: a separate EXTRA encoder alongside the
     base (RGB) UNet++, fused per encoder stage, then the base decoder + head.
@@ -310,6 +351,10 @@ def build_model(cfg: dict) -> nn.Module:
     `max`), `dropout` (0.2), `init_bias` (3.0). `loss_weight` and `min_pos_px` are read
     by scripts/train.py. UNet++ with `early`/`stem_init` fusion only.
 
+    `model.tile_filter` (optional; absent = off, model unchanged): the same head as a second output
+    that does not touch the dense logits (`TileWiseFilter`, docs/tile_filter.md). The same keys
+    without `init_bias`, and the same limits. `cgm` and `tile_filter` exclude each other.
+
     Args:
         cfg: Parsed YAML config (see configs/baseline.yaml).
 
@@ -346,16 +391,18 @@ def build_model(cfg: dict) -> nn.Module:
 
     encoder_weights = "imagenet" if pretrained else None
 
-    cgm = cfg["model"].get("cgm")
-    if cgm is not None and (arch != "unetplusplus" or fusion not in ("early", "stem_init")):
-        raise ValueError(f"model.cgm supports only architecture='unetplusplus' with fusion "
+    cgm, tile_filter = cfg["model"].get("cgm"), cfg["model"].get("tile_filter")
+    tile_head = tile_head_cfg(cfg["model"])
+    if tile_head is not None and (arch != "unetplusplus" or fusion not in ("early", "stem_init")):
+        key = "cgm" if cgm is not None else "tile_filter"
+        raise ValueError(f"model.{key} supports only architecture='unetplusplus' with fusion "
                          f"'early' or 'stem_init'; got {arch!r} / {fusion!r}")
 
     if arch == "unetplusplus":
         aux_params = None
-        if cgm is not None:
-            aux_params = {"classes": 1, "pooling": cgm.get("pooling", "max"),
-                          "dropout": float(cgm.get("dropout", 0.2)), "activation": None}
+        if tile_head is not None:
+            aux_params = {"classes": 1, "pooling": tile_head.get("pooling", "max"),
+                          "dropout": float(tile_head.get("dropout", 0.2)), "activation": None}
         model = smp.UnetPlusPlus(
             encoder_name=backbone,
             encoder_weights=encoder_weights,
@@ -432,9 +479,11 @@ def build_model(cfg: dict) -> nn.Module:
 
     if cgm is not None:
         model = ExistenceGate(model, init_bias=float(cgm.get("init_bias", 3.0)))
+    elif tile_filter is not None:
+        model = TileWiseFilter(model)
 
     logger.info(
-        "Built %s(%s) with in_channels=%d, pretrained=%s, fusion=%s, cgm=%s",
-        arch, backbone, in_channels, pretrained, fusion, cgm,
+        "Built %s(%s) with in_channels=%d, pretrained=%s, fusion=%s, cgm=%s, tile_filter=%s",
+        arch, backbone, in_channels, pretrained, fusion, cgm, tile_filter,
     )
     return model

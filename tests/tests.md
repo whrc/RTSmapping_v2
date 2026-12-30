@@ -1125,7 +1125,7 @@ An autouse fixture `_isolate_mlflow_tracking_uri` clears `MLFLOW_TRACKING_URI` b
 | `test_ema_divergent_from_live_after_training` | EMA ≠ live weights after unfreeze (exercises update path) | real — plan risk #15 |
 | `test_prediction_shows_response_on_positive_region` | max pred prob > 0.1 on a positive tile (collapse guard) | real — plan risk (mode collapse) |
 | `test_train_smoke_resume_then_continue` | Resume from epoch-2 snapshot for 1 more epoch; EMA shadow is restored and continues decaying (key set unchanged, post-resume ≠ saved) | real — Important I5 (2026-05-02); guards EMA-restore-on-resume audit fix |
-| `test_train_smoke_with_cgm` | `model.cgm` through `train.main()`: one frozen and two unfrozen epochs, `train_tile_loss` and `val_tile_loss` logged and finite at every epoch, the deployment checkpoint loads through `scripts/calibrate.load_checkpoint` and gives a tile logit, and the run resumes from its newest snapshot | real — `cgm` is off by default, so only this test sees a break in its wiring inside `train.py`; seen failing with `cgm_cfg=None` passed to the epoch function |
+| `test_train_smoke_with_tile_head` (×2) | `model.cgm` and `model.tile_filter` through `train.main()`: one frozen and two unfrozen epochs, `train_tile_loss` and `val_tile_loss` logged and finite at every epoch, the deployment checkpoint loads through `scripts/calibrate.load_checkpoint` and gives a tile logit, and the run resumes from its newest snapshot | real — `cgm` is off by default, so only this test sees a break in its wiring inside `train.py`; seen failing with `cgm_cfg=None` passed to the epoch function |
 | `test_select_preview_tiles_uses_fixed_list` | A `preview_tiles.yaml` UID list is used verbatim (intersected with val, order preserved) | real — fixed preview contract (2026-06-05) |
 | `test_select_preview_tiles_is_seed_independent` | Same fixed list → identical previews for seed 42 vs 43 (cross-experiment comparability) | real — guards the seed-coupling bug fix |
 | `test_select_preview_tiles_falls_back_when_none_in_val` | If no configured tile is in val, fall back to the seeded heuristic | real — graceful fallback |
@@ -1379,6 +1379,18 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 
 ---
 
+### [test_tile_filter.py](test_tile_filter.py)
+
+`tile_filter`, the tile existence filter (`docs/tile_filter.md`): what differs from `cgm`. CPU; resnet18 at 64 px.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_the_output_is_the_dense_map_and_the_tile_logit_is_kept` | the output equals the inner model's dense logits; `last_tile_logit` equals its tile logit and is not in `state_dict` | real |
+| `test_the_dense_loss_does_not_reach_the_head_and_the_tile_loss_does_not_reach_the_decoder` | gradients of each output: the head and the decoder are apart, the encoder is shared | real — the difference from `cgm` |
+| `test_train_and_validate_use_the_tile_loss` | finite tile loss in training and validation, the head moves | real |
+| `test_cgm_and_tile_filter_exclude_each_other` | both blocks, or FPN with `tile_filter` → `ValueError` | shallow |
+| `test_tile_filter_configs_differ_from_their_control_only_in_tile_filter` (×2) | `tile_filter_{max,avg}_seed42` equal `aug_trivialaugment_deploy_g4_seed42` except `model.tile_filter` and the run name | real |
+
 ### [test_eval_cgm.py](test_eval_cgm.py)
 
 `scripts/eval_cgm.py` — the scoring of the `cgm` test (`docs/cgm.md` §6): the E2 polygons, the E2 AUROC, the control's operating point, matched recall, the screen and the equal-treatment report; and the gate check of §8.2. Hand-made tables and geometries, and for the gate check a small resnet18 on the CPU; no GPU and no network.
@@ -1396,7 +1408,7 @@ The `cgm` tile existence gate (`docs/cgm.md`, `training/training.md` §3.4): `ga
 | `test_screen_needs_both_gains_and_the_right_signs` | σ over three seeds; the E2 target from the spread and from the fixed floor; too small a gain, the wrong sign and an arm that never reaches the control's recall all fail | real — the pre-registered screen |
 | `test_equal_treatment_reads_the_arm_where_it_keeps_as_many_real_polygons` | the arm's threshold keeps as many real polygons as the control; a hard-region RTS that the arm loses and the control keeps is listed by `rts_id` | real |
 | `test_gate_summary_counts_low_gates_by_tile_kind` | gate values below 0.5 and below 0.1 are counted apart for tiles with and without RTS pixels; a positive tile under 50 px is counted as skipped by the tile loss; no tile of a kind → empty quantiles | real |
-| `test_gate_pass_reads_the_output_with_and_without_the_gate` (×2) | with `cgm`: the metrics of the output equal those of the model's own forward; the metrics before the gate equal those of the dense logits; the metrics with the gate open on the positive tiles equal those of the dense logits on the tiles with RTS pixels and the gated logits on the others; the three PR-AUC values differ; each tile's gate value is σ(z). Without `cgm`: only the output, no tile rows | real — it fails when the dense and the gated logits are swapped and when the tile selection is inverted (both tried); skipped where torch is missing |
+| `test_gate_pass_reads_the_output_with_and_without_the_gate` (×3; `tile_filter`: the output and the tile score) | with `cgm`: the metrics of the output equal those of the model's own forward; the metrics before the gate equal those of the dense logits; the metrics with the gate open on the positive tiles equal those of the dense logits on the tiles with RTS pixels and the gated logits on the others; the three PR-AUC values differ; each tile's gate value is σ(z). Without `cgm`: only the output, no tile rows | real — it fails when the dense and the gated logits are swapped and when the tile selection is inverted (both tried); skipped where torch is missing |
 
 Not covered: `score` (it runs a model and reads the imagery bucket), `e1_rows` (object counts on the cached probability maps, through `evaluate_grid`), the two report commands and the `gate` command around `gate_pass` (checkpoint and validation loader); they are checked by the real run on the training VM, `score` first with `--limit`.
 
@@ -1589,6 +1601,7 @@ Deliberately deferred — most are better caught by Tier 2 against real data tha
 
 ## Dev log
 
+- 2026-12-30 — `tile_filter` (`docs/tile_filter.md`): new `test_tile_filter.py` (6); `test_train_smoke_with_cgm` is now `test_train_smoke_with_tile_head` and `test_gate_pass_reads_the_output_with_and_without_the_gate` has a third case, both for the new block. Written with the code, before any run.
 - 2026-12-29 — Watcher, no-capacity count: `+1` in `test_gpu_watcher.py` (`waits_to_start`). In the first stockout after a preemption (2026-12-28) a second loop also tried to start `rts-train`; one watcher pass saw the VM in the middle of that start, not `TERMINATED`, and began its count again, so the alert came 4.3 h after the preemption and not 3 h after it. The count now runs in every state but RUNNING. The condition was inline in `main()`, which no test reaches, so it became a function. Written after the fault was seen in `state.json` and the watcher's log. Green: 25 passed in the file on the PC (`rts_dataset`).
 - 2026-12-28 — Gate check, third reading (`docs/cgm.md` §8.2, changed before any `cgm` checkpoint was evaluated): `gate_pass` also gives the metrics with the gate open on the positive tiles. `test_gate_pass_reads_the_output_and_the_dense_output_before_the_gate` is now `test_gate_pass_reads_the_output_with_and_without_the_gate` and checks that reading too; no test was added. Green: 13 passed in `test_eval_cgm.py` on the PC in the venv with torch, and it failed with the tile selection inverted.
 - 2026-12-28 — Gate check of the `cgm` test (`docs/cgm.md` §8.2): `+3` in `test_eval_cgm.py` (`gate_summary`, `gate_pass` with and without `cgm`), written with the `gate` command and before it ran on any `cgm` checkpoint. Green: 13 passed on the PC in the venv with torch; in `rts_dataset`, which has no torch, 11 passed and 2 were skipped.

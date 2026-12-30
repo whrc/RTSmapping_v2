@@ -231,7 +231,7 @@ def test_train_one_epoch_adds_the_tile_loss_only_when_enabled(with_cgm):
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
     out = _train_one_epoch(model, _loader(), build_loss(_loss_cfg()), opt, _fp32(),
                            torch.device("cpu"), grad_clip_norm=1.0, ema=None,
-                           exposure_counter={}, cgm_cfg=CGM if with_cgm else None)
+                           exposure_counter={}, tile_cfg=CGM if with_cgm else None)
     assert out["train_nan_steps"] == 0.0
     if with_cgm:
         assert out["train_tile_loss"] > 0.0 and torch.isfinite(torch.tensor(out["train_tile_loss"]))

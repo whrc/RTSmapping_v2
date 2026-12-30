@@ -941,7 +941,8 @@ user's decision, and no such run is part of this wave. Two designs fit what the 
    polygons, as in the table above, at a strength that is chosen after training. This changes the
    design of §5.
 
-§8.5 checks design 2 on the scores of this test, with no training run.
+§8.5 checks design 2 on the scores of this test, with no training run. Design 2 is now built under
+its own name, `tile_filter`: [tile_filter.md](tile_filter.md).
 
 ### 8.5 Check: the `cgm` score in a filter on the map's polygons (2026-12-29; the rule was committed before the check ran)
 
