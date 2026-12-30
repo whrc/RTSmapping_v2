@@ -119,3 +119,32 @@ It is fitted on each of the three control seeds.
 
 **Rule for it:** B of §3 as it stands, with the control's own dense score as the dense score. A pooling
 passes if B holds on all three seeds. If neither passes, the tile-wise filter is stopped.
+
+## 5. The filter as a model of its own (fixed on 2026-12-30, before seeds 43 and 44 were trained)
+
+**What was seen before this section was written.** The frozen variant of §4 does not pass (`max`: one seed
+of three meets B with F1, none with both baselines; `avg`: one of three passes). `tile_filter_max_seed42` fails A1 and meets B, with
+F1 + tile score at 60.8 % against 50.4 % for F1. `tile_filter_avg_seed42`, scored from its best checkpoint
+just before its run ended, does not meet B2. So the map and the filter want different encoders.
+
+**Design.** Two models. The map comes from the segmenter as it is (M1.0), unchanged. A `tile_filter` model
+with `max` pooling runs afterwards, only on the tile centred on each polygon, and gives the tile score. Its own
+map is not used, so rule A has no part here. The cost at inference is one tile for each polygon and not
+one for each place on the map. The E2 polygons are polygons of M1.0's map, so F1 + tile score of
+rule B is a reading of this very design.
+
+**This design was chosen after its result on seed 42 was known, on polygons that were used before.** So
+seed 42 is not evidence for it. Seeds 43 and 44 (`tile_filter_max_seed43`, `_seed44`) test whether the gain comes
+back with other seeds, and polygons that no choice has used test it a second time.
+
+**Rule.** The design passes if all of these hold:
+
+1. For seed 43 and for seed 44, each alone: F1 + tile score is at least 3 points above F1 in precision at 99 % of
+   the real polygons kept, with the 95 % interval above 0, and above each of the three filters F1 + two
+   controls. The same with F1all in place of F1.
+2. On the reviewed polygons in regions of no split (31 real, 455 false; no model trained there and no choice
+   used them), the AUROC of the mean tile score of the three seeds is not below that of the map's `max_prob`.
+   31 real polygons are too few to ask for more.
+
+A pass proposes the filter to Yili. It adopts nothing: the threshold, and the review of what it removes from
+the whole map, come after that. If it does not pass, the tile-wise filter is stopped.
