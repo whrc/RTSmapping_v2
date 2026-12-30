@@ -95,3 +95,27 @@ Yili, who decides.
 **Limits known now.** The 2,050 polygons were already used to choose this design, so B is a check on
 the same polygons and not a fresh test. 8 real RTS in the hard regions are too few to test equal
 treatment. It is one seed of each pooling.
+
+## 4. Why the map got worse, and a frozen variant (fixed on 2026-12-30, before any result of this section)
+
+`tile_filter_max_seed42` ended at a best smoothed PR-AUC of 0.8668, below the 0.9034 of rule A1. Yili asked
+for the cause, and then to go on only if it is worth it.
+
+**Two diagnostic runs** (`diag_train.py`, with their output in
+`gs://rts-arctic-us/runs/D1.0/tile_filter_eval/`), both on the config of `tile_filter_max_seed42`:
+
+- `detach`, to epoch 30: the tile head reads the encoder features and passes no gradient back. All
+  else is as in the `tile_filter` run. If the PR-AUC at epochs 20 to 30 is that of the control's three
+  seeds, the tile gradient in the encoder is the cause. If it is as low as in the `tile_filter` run, the
+  cause is elsewhere: a bug, or a difference from the control that was not seen.
+- `probe`, to epoch 20: the unchanged run, with the gradient of each loss on the encoder measured apart.
+
+**The frozen variant.** The segmenter is the finished control, and nothing in it changes, so its map
+stays the same bit for bit and rule A holds by construction. The tile head is a linear layer on the
+pooled deepest encoder features (`max` or `avg`), fitted afterwards on the train tiles without
+augmentation: logistic regression on standardised features, target and dropped tiles as in the tile loss,
+L2 strength from 1e-5 to 1 (powers of 10) with the lowest log loss in 5 folds grouped by region of the train tiles.
+It is fitted on each of the three control seeds.
+
+**Rule for it:** B of §3 as it stands, with the control's own dense score as the dense score. A pooling
+passes if B holds on all three seeds. If neither passes, the tile-wise filter is stopped.
