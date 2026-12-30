@@ -11,7 +11,8 @@ for each pixel whether it is RTS, and post-processing joins the pixels into poly
 **tile-wise filter** says for a whole tile whether it holds an RTS, and its score decides which
 polygons are kept.
 
-**Status (2026-12-30): built; the rule of §3 is fixed; not trained.**
+**Status (2026-12-30): built; the rule of §3 is fixed; the wave `w20261230-0057` (commit `38a13ff`)
+waits for G4 Spot capacity.**
 
 ## 1. Design
 
@@ -72,6 +73,13 @@ centred on the polygon, and a dense score as the logit of the highest probabilit
 
 Both parts are read a second time with F1 replaced by the F1 score that was fitted on the whole
 census. If the two versions disagree, B is read as not settled.
+
+**The command** is `run_tile_filter_check.py`, kept with its output in
+`gs://rts-arctic-us/runs/D1.0/tile_filter_eval/`. Run it in the conda environment `rts_dataset`
+(scikit-learn 1.6.1), because the folds of `StratifiedGroupKFold` change with the scikit-learn version.
+In a dry run on 2026-12-30 with the scores of the `cgm` runs in place of a tile score, it gave the
+figures of `cgm.md` §8.5 there (F1 50.4 %, with `cgm_max` 55.9 %, with `cgm_avg` 58.8 %). With
+scikit-learn 1.8 and 1.10 the folds differ, F1 has 50.6 %, and both dry runs meet B as well.
 
 **What follows.** If a run passes, seeds 43 and 44 are proposed to Yili; one seed adopts nothing. If
 both pass, the one with the higher precision of F1 + dense + tile score is proposed. If A fails and B
