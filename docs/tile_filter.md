@@ -11,8 +11,10 @@ for each pixel whether it is RTS, and post-processing joins the pixels into poly
 **tile-wise filter** says for a whole tile whether it holds an RTS, and its score decides which
 polygons are kept.
 
-**Status (2026-12-30): built; the rule of §3 is fixed; the wave `w20261230-0057` (commit `38a13ff`)
-waits for G4 Spot capacity.**
+**Status (2026-12-31).** As a second output of the segmenter, `tile_filter` is stopped: its map is worse than
+the control's (rule A of §3), because the tile loss changes the shared encoder (§4). As a filter alone,
+seed 42 with `max` pooling passes rule B. So the open question is a filter that is a model of its own (§5):
+seeds 43 and 44 are in training (wave `w20261230-1339`, commit `2aedc8e`).
 
 ## 1. Design
 
@@ -96,6 +98,17 @@ Yili, who decides.
 the same polygons and not a fresh test. 8 real RTS in the hard regions are too few to test equal
 treatment. It is one seed of each pooling.
 
+### 3.1 Result (wave `w20261230-0057`, seed 42)
+
+| run | best smoothed PR-AUC (A1 needs 0.9034) | rule A | precision at 99 % kept: F1, F1 + tile, F1 + dense + tile | rule B |
+|---|---:|---|---|---|
+| `tile_filter_max_seed42` | 0.8668 (epoch 35) | fails A1; meets A2 with 47.88 false polygons per 1,000 tiles | 50.4 %, 60.8 %, 61.8 % | passes |
+| `tile_filter_avg_seed42` | 0.8644 (epoch 40) | fails A1; A2 not measured | 50.4 %, 56.5 %, 56.4 % | does not pass (B2) |
+
+With F1all, `max` gives 59.1 % and 58.4 % against 51.3 %. `F1 + dense + tile` of `max` removes 549 of the 1,119 false
+polygons where F1 removes 212, and keeps 8 of the 8 real RTS of the hard regions. This is the case that §3 names:
+A fails and B holds, so the tile loss costs the shared encoder too much.
+
 ## 4. Why the map got worse, and a frozen variant (fixed on 2026-12-30, before any result of this section)
 
 `tile_filter_max_seed42` ended at a best smoothed PR-AUC of 0.8668, below the 0.9034 of rule A1. Yili asked
@@ -119,6 +132,39 @@ It is fitted on each of the three control seeds.
 
 **Rule for it:** B of §3 as it stands, with the control's own dense score as the dense score. A pooling
 passes if B holds on all three seeds. If neither passes, the tile-wise filter is stopped.
+
+### 4.1 Result: the cause is the tile gradient in the encoder
+
+**`detach`** (2026-12-31, one seed, to epoch 30). Without the tile gradient the map is as good as the control's:
+
+| validation PR-AUC (not smoothed) at epoch | control, three seeds | `detach` | `tile_filter_max_seed42` |
+|---|---|---:|---:|
+| 20 | 0.853–0.869 | 0.856 | 0.783 |
+| 25 | 0.905–0.916 | 0.911 | 0.846 |
+| 30 | 0.916–0.920 | 0.915 | 0.872 |
+
+At epoch 30 `detach` is 0.001 below the lowest control seed, and 0.043 above the `tile_filter` run. So the
+cause is not a bug elsewhere. `tile_filter_max_seed43` is low too (0.846 at epoch 25, 0.859 at epoch 30).
+
+**`probe`** (measured every 25 steps, to epoch 20; 121 readings after the encoder is unfrozen). The gradient of the
+weighted tile loss on the encoder is 26 times as large as that of the dense loss (median; the middle half of
+the readings is 13 to 43 times), and larger in 98 % of the readings. The two point in almost unrelated
+directions (median cosine 0.10). So the tile loss leads the encoder, although its weight λ is 0.1. The weight was
+chosen for a dense loss of 0.005–0.05 (`cgm.md` §5); from epoch 14 on it is about 0.002.
+
+**Not tested:** a smaller λ. It would have to be about 0.004 for gradients of equal size, and it is not known if
+the filter keeps its value there. The frozen variant is the limit of that path (no tile gradient at all).
+
+**The frozen variant does not pass.** Precision at 99 % of the real polygons kept, F1 being 50.4 %:
+
+| pooling, control seed | F1 + tile | F1 + dense + tile | rule B |
+|---|---:|---:|---|
+| `max`, 42 | 56.7 % | 56.6 % | does not pass |
+| `max`, 43 | 52.4 % | 52.1 % | does not pass |
+| `max`, 44 | 56.0 % | 55.8 % | not settled: it loses one real RTS of a hard region |
+| `avg`, 42 | 56.2 % | 55.8 % | does not pass |
+| `avg`, 43 | 53.2 % | 53.2 % | does not pass |
+| `avg`, 44 | 55.1 % | 55.1 % | passes |
 
 ## 5. The filter as a model of its own (fixed on 2026-12-30, before seeds 43 and 44 were trained)
 
