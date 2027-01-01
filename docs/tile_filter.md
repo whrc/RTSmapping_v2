@@ -283,9 +283,8 @@ Precision (false polygons removed, of 1,119) when a given share of the real poly
 4. **It loses other RTS than a threshold does.** At 99 % kept each loses 8 or 9 real polygons, but `max_prob` loses small ones (0.06 % of the real
    area) and the tile filter larger ones (1.0 %), among them three with a `max_prob` above 0.7. F1 loses 1.0 % too. At 525 false removed
    the areas lost are 0.9 %, 1.0 % and, for F1, 5.7 %.
-   Of the 11 real polygons that the tile filter loses (9 here, 2 of point 2), six look like clear slumps on the 2025 imagery: 43111, 39757, 39796,
-   38948, 38781 and 39745. Three look doubtful as RTS: 38670 (a strip of beach), 35454 (dark ground or water) and 58843 (a small scar in
-   forest at 50°N). This is a look by an agent and not a verdict.
+   The 11 real polygons that the tile filter loses (9 here, 2 of point 2) are true errors of the filter and not label errors: Yili looked at
+   all 11 on the 2025 imagery on 2027-01-01 and confirmed each as an RTS (43111, 39757, 39796, 38948, 38781, 39745, 38670, 35454, 39073, 58843, 18881).
 5. **Hard regions.** 8 of 8 real RTS are kept at 99 %, and 6 of 8 at 95 %, where F1 and `max_prob` keep 8. Eight are too few for
    Rule 6, so a strict threshold is not shown to be safe there.
 6. **Seeds disagree.** At 99 % kept, two seeds give a different answer on 10 to 12 % of the polygons. In a series of years a filter like this could
