@@ -177,8 +177,10 @@ value as a second output (`docs/cgm.md` §8.4) is worth a training run.
 
 That run was made as `tile_filter` (2026-12-30 to 2027-01-01, `docs/tile_filter.md`; draft PR #70). As
 a second output it makes the map worse, because the tile loss changes the shared encoder. As a model
-of its own that filters the polygons of M1.0's map, it passes its rule with two new seeds. Open, for
-Yili: whether to run it over the whole 2025 South map and review what it removes.
+of its own that filters the polygons of M1.0's map, it passes its rule with two new seeds. Yili
+decided on 2027-01-01 not to run it over the whole 2025 South map for now, and asked for its worth, ceiling and weak points
+(`docs/tile_filter.md` §6): it beats a higher `max_prob` threshold clearly, but its gain over the free F1 filter is
+shown only in the Canadian Low Arctic tundra.
 
 **Compute after PDG — plan adopted 2026-11-19.** Runbook `computing/gpu_operations.md`; prices,
 quota and the cost model `computing/infrastructure.md` §3a/§5. Decisions (2026-11-18): no fixed

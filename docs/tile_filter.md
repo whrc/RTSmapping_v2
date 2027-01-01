@@ -14,7 +14,7 @@ polygons are kept.
 **Status (2027-01-01).** As a second output of the segmenter, `tile_filter` is stopped: its map is worse than
 the control's (rule A of §3), because the tile loss changes the shared encoder (§4). As a model of its own that
 only filters the polygons, it passes the rule of §5 (§5.1). This proposes the filter to Yili and adopts nothing:
-M1.0 and its map are unchanged.
+M1.0 and its map are unchanged. §6 says what the filter is worth, where its ceiling is and what its weak points are.
 
 ## 1. Design
 
@@ -229,4 +229,66 @@ scores. E1 and the PR-AUC of the map have no part in this rule. The best smoothe
 below the control again, as §4 explains.
 
 **What is open.** The threshold, and a run over the whole 2025 South map (60,167 polygons, one tile each for
-each seed) with a review of what the filter removes, by region. Both wait for Yili.
+each seed) with a review of what the filter removes, by region. Yili decided on 2027-01-01 not to do that run now (§6).
+
+## 6. What the filter is worth, its ceiling and its weak points (2027-01-01)
+
+On 2027-01-01 Yili decided not to score the whole map, and asked whether the method works, how much it
+gives, where its ceiling is, and what is wrong with it. This section reads scores that exist already; nothing was trained.
+**It was written after the result of §5.1 and decides nothing by a rule fixed beforehand.** Polygons: the 2,050 of the val regions
+(931 real, 1,119 false) and the 486 in regions of no split (31 real, 455 false). "Tile filter" is F1 + the mean tile logit of seeds 42, 43 and 44. With seeds
+43 and 44 only, the two that did not take part in the choice of the design, the precision at 99 % is 60.1 % in place of 60.8 %.
+Intervals are 95 %, from 2,000 resamples of the 50 km cells. The scripts are in `gs://rts-arctic-us/runs/D1.0/tile_filter_eval/limits/`.
+
+### 6.1 Does it work, and how much does it give
+
+Precision (false polygons removed, of 1,119) when a given share of the real polygons is kept. With no filter it is 45.4 %.
+
+| filter | 99 % kept | 98 % | 95 % | 90 % |
+|---|---:|---:|---:|---:|
+| a higher `max_prob` threshold | 50.6 % (218) | 54.2 % (347) | 58.1 % (482) | 61.1 % (584) |
+| F1 (confidence and shape; free) | 50.4 % (212) | 52.6 % (297) | 59.4 % (514) | 67.7 % (719) |
+| tile filter | 60.8 % (525) | 66.2 % (653) | 71.2 % (761) | 78.8 % (893) |
+
+- Over `max_prob` the gain is +10.2 points at 99 % (+4.4 to +15.9) and +13.1 at 95 % (+9.3 to +16.9).
+- To remove the same 525 false polygons, a `max_prob` threshold loses 61 real RTS, F1 loses 47 and the tile filter loses 9.
+
+### 6.2 The ceiling
+
+- **A perfect filter** would remove all 1,119. The tile filter removes 47 % of them at 99 % kept, and F1 19 %.
+- **Missed RTS stay missed.** The map finds 58.1 % of the real slumps of the test region (51.2 to 65.4 %, `post-inference/rts_area_estimate.md`).
+  A filter can only lower that.
+- **The labels are not the limit yet.** Where two different reviewers both gave a firm verdict on a polygon they agree on 35 of 38
+  (reviewer names that look like one person were joined by hand). With `unsure` counted as a verdict they agree on 39 of 56.
+- **More can be had from the same polygons.** F1 + a 10 m embedding (`docs/embedding_postfilter.md`), fitted here on the 24,135 firm
+  verdicts of the train regions and on none of these polygons, reaches 67.3 % (AlphaEarth) and 70.4 % (Tessera) at 99 %, and 79.3 % and 87.2 % at 95 %. Over the tile filter that is
+  +6.4 (−4.3 to +12.3) and +9.6 (−4.4 to +19.2) at 99 %, and +8.1 (+1.3 to +14.8) and +16.0 (+10.4 to +22.3) at 95 %. The tile score
+  adds little on top of them (+1.4 and +0.6 points at 99 %). Those filters do not pass their own rule: they lose too many real RTS of the hard regions.
+- **Where the gap comes from is not settled.** The embeddings differ from the tile filter in two ways: they were fitted on the 2025 verdicts, and they see
+  other sensors. With 500 verdicts they give 57.8 % and 59.4 %, no more than the tile filter; with all of them, 67 % and 70 %. So the number of reviewed examples matters. The
+  test that would separate the two is a tile filter trained on the verdicts of the train regions.
+
+### 6.3 Weak points
+
+1. **The gain over the free F1 is shown in one region only.** The Canadian Low Arctic tundra holds 857 of the 931 real polygons, and there the AUROC
+   rises by 0.074 (0.054 to 0.099). Outside it (74 real in the four other val regions and 31 in the regions of no split) it rises by 0.025 (−0.003 to
+   0.055): not shown. In the four other val regions, each filter with a threshold set there at 99 %, F1 removes 63 % of the false polygons and the tile filter 50 %. With
+   one threshold for all regions the tile filter does remove more there, 245 against 102 of 558, and neither loses a real one. Over `max_prob` the gain holds
+   outside that region too (+0.136, 0.088 to 0.182).
+2. **The 99 % does not carry over to a new region with certainty.** With the threshold of the val regions, the tile filter keeps 29 of the 31 real
+   polygons in the regions of no split (94 %, 79 to 99 %) and removes 336 of 455 false. F1 and `max_prob` keep 31 and remove 128 and 91. At
+   29 kept for each, the false removed are 364, 293 and 245.
+3. **Most of the map's weak polygons were never tested.** 25,767 of the 60,167 polygons (43 %) have no verdict. Their mean `max_prob` is 0.34, and
+   the lowest value tested is 0.408. The 680 `unsure` polygons of the val regions have no tile score.
+4. **It loses other RTS than a threshold does.** At 99 % kept each loses 8 or 9 real polygons, but `max_prob` loses small ones (0.06 % of the real
+   area) and the tile filter larger ones (1.0 %), among them three with a `max_prob` above 0.7. F1 loses 1.0 % too. At 525 false removed
+   the areas lost are 0.9 %, 1.0 % and, for F1, 5.7 %.
+   Of the 11 real polygons that the tile filter loses (9 here, 2 of point 2), six look like clear slumps on the 2025 imagery: 43111, 39757, 39796,
+   38948, 38781 and 39745. Three look doubtful as RTS: 38670 (a strip of beach), 35454 (dark ground or water) and 58843 (a small scar in
+   forest at 50°N). This is a look by an agent and not a verdict.
+5. **Hard regions.** 8 of 8 real RTS are kept at 99 %, and 6 of 8 at 95 %, where F1 and `max_prob` keep 8. Eight are too few for
+   Rule 6, so a strict threshold is not shown to be safe there.
+6. **Seeds disagree.** At 99 % kept, two seeds give a different answer on 10 to 12 % of the polygons. In a series of years a filter like this could
+   make an RTS appear or vanish by itself. That is not tested.
+7. **The val regions are not fully clean.** The checkpoint of each `tile_filter` run was chosen by the map's PR-AUC on tiles of the same regions, as it was for the
+   controls. Only the 486 polygons of point 2 are free of this.
