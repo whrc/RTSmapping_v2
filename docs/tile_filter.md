@@ -11,10 +11,10 @@ for each pixel whether it is RTS, and post-processing joins the pixels into poly
 **tile-wise filter** says for a whole tile whether it holds an RTS, and its score decides which
 polygons are kept.
 
-**Status (2026-12-31).** As a second output of the segmenter, `tile_filter` is stopped: its map is worse than
-the control's (rule A of §3), because the tile loss changes the shared encoder (§4). As a filter alone,
-seed 42 with `max` pooling passes rule B. So the open question is a filter that is a model of its own (§5):
-seeds 43 and 44 are in training (wave `w20261230-1339`, commit `2aedc8e`).
+**Status (2027-01-01).** As a second output of the segmenter, `tile_filter` is stopped: its map is worse than
+the control's (rule A of §3), because the tile loss changes the shared encoder (§4). As a model of its own that
+only filters the polygons, it passes the rule of §5 (§5.1). This proposes the filter to Yili and adopts nothing:
+M1.0 and its map are unchanged.
 
 ## 1. Design
 
@@ -194,3 +194,39 @@ back with other seeds, and polygons that no choice has used test it a second tim
 
 A pass proposes the filter to Yili. It adopts nothing: the threshold, and the review of what it removes from
 the whole map, come after that. If it does not pass, the tile-wise filter is stopped.
+
+### 5.1 Result (seeds 43 and 44, wave `w20261230-1339`): passes
+
+Part 1, on the 2,050 reviewed polygons of the val regions, precision with 99 % of the real polygons kept:
+
+| filter | seed 43 | seed 44 | best of the three filters with two controls |
+|---|---:|---:|---:|
+| F1 | 50.4 % | 50.4 % | |
+| F1 + tile score | 57.9 % | 58.7 % | 52.4 % |
+| gain over F1 (95 % interval) | +7.5 (+3.1 to +12.1) | +8.3 (+5.3 to +11.4) | |
+| F1all | 51.3 % | 51.3 % | |
+| F1all + tile score | 58.8 % | 58.1 % | 52.9 % |
+| gain over F1all (95 % interval) | +7.5 (+3.2 to +12.4) | +6.9 (+4.4 to +10.6) | |
+
+Of the 1,119 false polygons, F1 removes 212, and F1 + tile score removes 449 (seed 43) and 471 (seed 44).
+
+Part 2, on the 486 polygons in regions of no split: the AUROC of the mean tile score (logit) of the three seeds is
+0.8652, and that of `max_prob` is 0.8519. Part 2 is met, but it is weak evidence: the difference is +0.013 with a
+95 % interval of -0.061 to +0.087 (31 real polygons). The seeds differ: 0.8447 (42), 0.8059 (43), 0.8854 (44). One seed
+alone can be below `max_prob`, so a filter should use the mean of the three.
+
+**Hard regions** (8 real RTS). F1 + tile score keeps 8 of 8 with both seeds. F1all + tile score keeps 7 of 8:
+it loses polygon 5367 with seed 43 and 42304 with seed 44, where F1all alone keeps 8. Eight polygons are too few to
+show equal treatment. The whole-map review has to show it.
+
+**Not part of the rule.** With the mean of the three seeds, F1 + tile score reaches 60.8 % (525 false removed, 8 of 8
+kept), but seed 42 was known when the design was chosen. With seeds 43 and 44 only it is 60.1 % (507, 7 of 8).
+
+**How it was scored.** Seeds 42 and 43 were scored on the G4 VM. The VM had no Spot capacity after seed 44, so seed
+44 was scored on the PC (RTX 4090) with the same code without its E1 part. Seed 43 was scored on both: the
+rank correlation of the tile scores is above 0.999 on both polygon sets, and part 2 gives 0.8646 with the PC's
+scores. E1 and the PR-AUC of the map have no part in this rule. The best smoothed PR-AUC is 0.8939 (43) and 0.8685 (44),
+below the control again, as §4 explains.
+
+**What is open.** The threshold, and a run over the whole 2025 South map (60,167 polygons, one tile each for
+each seed) with a review of what the filter removes, by region. Both wait for Yili.
