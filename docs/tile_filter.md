@@ -291,3 +291,72 @@ Precision (false polygons removed, of 1,119) when a given share of the real poly
    make an RTS appear or vanish by itself. That is not tested.
 7. **The val regions are not fully clean.** The checkpoint of each `tile_filter` run was chosen by the map's PR-AUC on tiles of the same regions, as it was for the
    controls. Only the 486 polygons of point 2 are free of this.
+
+## 7. Wrong `rts` labels, and a filter trained on the verdicts (proposed 2027-01-01, not approved, nothing trained)
+
+Yili decided on 2027-01-01 to go on with the filter, and said that the `rts` verdicts of the census hold false positives, while a
+`false` verdict is not wrong.
+
+### 7.1 How many `rts` labels are wrong, and where
+
+**Source.** Yili's second round (`data/mining.md` §8): the per-polygon review (four batches, 800 polygons) and the first five batches of the
+tile review. Together they show 865 polygons that the first round rated `rts`. Yili changed 40 of them (4.6 %): 26 to `false` and 14 to `unsure`. The
+apps record no change in the other direction.
+
+**These 865 are not a random sample:** the queue puts poorly represented regions first. By the share of `false` verdicts in the polygon's region:
+
+| false share of the region | `rts` seen in round 2 | changed | `rts` in the census now | of those, seen in round 2 |
+|---|---:|---:|---:|---:|
+| up to 50 % | 219 | 0 | 11,976 | 219 |
+| 50–80 % | 233 | 5 (2 %) | 234 | 229 |
+| 80–90 % | 247 | 8 (3 %) | 312 | 242 |
+| above 90 % | 166 | 27 (16 %) | 143 | 140 |
+
+- The wrong labels lie where RTS are rare, and there nearly all `rts` labels have been checked. The open part is the first row: 0 of 219 were wrong, so the
+  rate is below about 1.7 % (95 %), if the 219 stand for the rest.
+- **What could change this.** 276 of the 800 were rated *drop* (unusable label). They are counted here as RTS, because the page has a key of its own for "not an RTS". If some
+  were dropped because they are no RTS, the rate is higher, also in the first row (43 drops of 219). Yili is asked.
+- **Labels in use.** The label table of §3 to §6 holds the 35 changes of the per-polygon review and not the 5 of the tile review. Two of the five are test polygons: 34554
+  (val regions) and 58417 (no split).
+- **`false` verdicts.** 23 of them lie on a slump known from the 2024 labels, against 1,700 `rts` (`cross_check.csv` of plan 2026-12-23). In 16 `false` polygons that a second person
+  judged, one was called `rts`. This agrees with "almost never wrong".
+
+### 7.2 What it does to the results of §5 and §6
+
+- With 34554 and 58417 corrected, every precision of §6.1 moves by at most 0.1 points, and the filter keeps 28 of 30 real polygons in the regions of no split.
+- 835 of the 930 real test polygons have been confirmed by nobody in a second look, and all but a few lie in the Canadian Low Arctic tundra. If a share of them were wrong:
+
+| wrong among the real | F1 | tile filter |
+|---|---:|---:|
+| 0 % | 50.4 % | 60.8 % |
+| 5 %, at random | 47.8 % | 57.4 % |
+| 10 %, at random | 45.3 % | 54.3 % |
+| 10 %, all among those that F1 scores lowest (worst case) | 49.6 % | 54.3 % |
+
+  The order of the filters stays. The comparison "9 real RTS lost against 61" is more fragile: if the wrong labels were all among the polygons with the lowest `max_prob`, 5 % of them would
+  bring 61 down to 17. The 9 stay, since Yili confirmed them.
+- **Check by Yili.** 80 polygons (`gs://rts-arctic-us/runs/D1.0/tile_filter_eval/label_check/`): 60 drawn at random from the 835, which give the rate, and the 20 that F1 and the two
+  embedding filters together find least like an RTS. The tile filter took no part in the choice, so the check does not favour it. The two kinds are mixed and not marked.
+
+### 7.3 Proposed training
+
+**What is new.** The runs so far learned from the 2024 tiles of D1.0. This filter learns from the 2025 verdicts, on the tile it will see in use: 512 px centred on the polygon. It needs no outline, only
+"RTS or not", so a *drop* or *adjust* polygon can be used too.
+
+- **Model.** EfficientNet-B5 encoder from ImageNet weights, max pooling, dropout, linear layer; RGB + NDVI with the statistics of M1.0. There is no decoder. It does not start from M1.0, which has seen these regions.
+- **Labels.** `rts` and `false` with every second-round change and Yili's check merged; `unsure` left out. Against the wrong labels that remain, the target of an `rts` is 0.95 and of a `false` 0. No region
+  is treated in a way of its own (`CLAUDE.md` Rule 6).
+- **Runs.** Five folds over the 26,671 polygons with a firm verdict outside the test region, with the folds and the 10 km buffer of `docs/embedding_postfilter.md` §4, so that every polygon is scored by a model that did not
+  train near it. A sixth run trains on the train regions only and is read on the polygons of §6. Ten epochs, fixed: no checkpoint is chosen on test polygons.
+
+**Rule (fixed before training).** The filter is F1 + the new tile score, with 99 % of the real polygons kept. It passes if all four hold:
+
+1. Over the 26,671 polygons its precision is at least 3 points above F1, with the 95 % interval above 0.
+2. Hard regions (about 140 real RTS): the share of real RTS kept is not below that of F1, which means that the 95 % interval of the difference is not wholly below 0. This is the check that the embeddings failed.
+3. Outside the Canadian Low Arctic tundra the AUROC over pairs from the same region is above that of F1, with the interval above 0.
+4. On the 2,050 polygons the sixth run is not below the tile filter of §6 (60.8 %, read again with the checked labels).
+
+If 1 holds and 2 fails, the filter may only order the review queue. If 1 or 4 fails, the filter stays at §6 and this line stops. Reported and deciding nothing: the embeddings on the same folds, and the result with the labels as they were.
+
+**Cost.** One G4 Spot VM for about 5 to 9 hours (reading 26,671 tiles about 1 h; about 1.3 million training images at 46 to 90 a second, where 46 is the speed of the whole UNet++): 6 to 12 USD at 1.11 to 1.36 USD an hour, with a
+hard stop at 18 USD. The speed without the decoder is an estimate.
