@@ -1,0 +1,31 @@
+# The tile-wise filter trained on the 2025 review verdicts (docs/tile_filter.md §7.3).
+# Read by scripts/train_tile_filter.py. Fixed on 2027-01-02, before any run.
+seed: 42
+mining_config: configs/mining/2025q3_south.yaml    # imagery of 2025: quad and S2 index, billing project
+augmentation_config: configs/tile_filter_max_seed42.yaml   # its colour stage only, and the D1.0 tiles
+d1_root: /outputs/v1.0/data_local
+normalization_stats: /outputs/v1.0/staging/v1_splits/normalization_stats_ndvi.json
+
+tile:
+  jitter_px: 128        # the tile centre moves by up to this much in x and in y
+  edge_px: 16           # the polygon stays at least this far inside the tile
+  score_offset_px: 64   # scoring: the centre and this far to each side, mean of the five logits
+
+model:
+  backbone: efficientnet-b5
+  dropout: 0.2
+
+training:
+  epochs: 8
+  batch_size: 32
+  encoder_lr: 1.0e-4
+  head_lr: 1.0e-3
+  weight_decay: 1.0e-2
+  warmup_epochs: 1
+  grad_clip: 1.0
+  ema_decay: 0.999
+  target_rts: 0.95      # some `rts` labels are wrong; `false` keeps 0
+  num_workers: 40
+
+choose_2024:
+  max_auroc_loss: 0.005  # 2024 is used unless run B is more than this below run A

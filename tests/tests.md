@@ -1661,3 +1661,16 @@ writing a script would have cost a minute.
 |---|---|---|
 | `test_status_mapping_and_unverified` | rts/false/unsure map to rts/false_positive/unsure; no verdict → unverified; an injected replicate does not override the coverage verdict | real |
 | `test_all_rows_kept_in_4326` | row count preserved, CRS is EPSG:4326, `tile_ids` dropped | real |
+
+### [test_train_tile_filter.py](test_train_tile_filter.py)
+
+`scripts/train_tile_filter.py` — the tile-wise filter trained on the review verdicts (docs/tile_filter.md §7.3). GPU-free, network-free.
+
+| Test | Checks | Strictness |
+|---|---|---|
+| `test_every_allowed_tile_holds_the_whole_polygon`, `test_small_polygon_moves_and_large_one_stays_centred` | the range of the jitter: polygon 16 px inside, too large = centred; the five scoring tiles stay in the range | real |
+| `test_255_outside_the_view_and_in_other_polygons_but_never_on_the_polygon` | what is 255 in a 2025 canvas | real |
+| `test_pooling_skips_255_cells_and_keeps_the_polygons_own`, `test_a_skipped_cell_cannot_change_the_score` | the 255 rule reaches the logit | real |
+| `test_ndvi_round_trip`, `test_black_water_stays_black_and_only_missing_image_is_filled` | the cache loses no more than 0.005 NDVI; 0 in all bands is an image value | real |
+| `test_training_rows_keep_their_distance_in_both_years` | no training sample of 2025 or 2024 within 10 km of a test polygon; *open* never trains | real |
+| `test_a_run_trains_scores_and_resumes` | two epochs on the CPU, a stop before scoring, resume, and a finished run is not repeated | smoke |
