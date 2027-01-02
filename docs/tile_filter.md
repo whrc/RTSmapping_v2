@@ -375,8 +375,8 @@ In a 2025 tile the image keeps its real pixels everywhere. Scoring uses the same
 **2024 data.** The first version left 2024 out with no reason given. D1.0 has 1,513 positive tiles in the train regions and 98 in the val regions. All positives are used, with so many random negatives that the share of RTS is the same as in 2025, so that the
 year says nothing about the label. The other 2024 negatives are left out: they are mostly plain ground, and the filter never has to judge plain ground.
 
-- **In the test, 2024 tiles within 10 km of a test polygon are left out** (`exclude_2024_near_test: true`). The images of two years are nearly the same, so a filter that saw a place in 2024 may
-  know it by heart in 2025. Then a higher score would not say what it does at a new place. Yili finds that the gain of keeping them is larger than the harm and has not answered this point yet, so it is a switch, and the cost is the same either way.
+- **In the test, 2024 tiles within 10 km of a test polygon are left out** (decided by Yili on 2027-01-02). The images of two years are nearly the same, so a filter that saw a place in 2024 may
+  know it by heart in 2025. Then a higher score would not say what it does at a new place.
 - **The final filter leaves nothing of this out** (below).
 
 **Runs**, eight epochs each, fixed: no checkpoint is chosen on test polygons.
@@ -400,7 +400,7 @@ year says nothing about the label. The other 2024 negatives are left out: they a
 
 If 1 holds and 2 fails, the filter may only order the review queue. If 1 or 4 fails, the filter stays at §6 and this line stops. Reported and deciding nothing: the embeddings on the same folds, and the result with the labels as they were.
 
-**After a pass** the final filter trains on all 2025 verdicts and all 2024 positives. The 107 positive tiles of D1.0's test split stay out, because they are the frozen test of the whole chain. Whether it removes polygons from a map stays Yili's decision.
+**After a pass** (decided by Yili on 2027-01-02) the final filter trains on all 2025 verdicts and all 2024 positives. The 107 positive tiles of D1.0's test split stay out, because they are the frozen test of the whole chain. Whether it removes polygons from a map stays Yili's decision.
 
 **Cost**, on one G4 Spot VM at 1.11 to 1.36 USD an hour. The speed is an estimate: 46 images a second is that of the whole UNet++, and 90 is a guess without the decoder.
 
