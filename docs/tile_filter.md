@@ -314,8 +314,11 @@ apps record no change in the other direction.
 
 - The wrong labels lie where RTS are rare, and there nearly all `rts` labels have been checked. The open part is the first row: 0 of 219 were wrong, so the
   rate is below about 1.7 % (95 %), if the 219 stand for the rest.
-- **What could change this.** 276 of the 800 were rated *drop* (unusable label). They are counted here as RTS, because the page has a key of its own for "not an RTS". If some
-  were dropped because they are no RTS, the rate is higher, also in the first row (43 drops of 219). Yili is asked.
+- **Yili's check of 80 test polygons (2027-01-02, §7.2): 79 are RTS and one, 43411, is unsure.** It is one of the 20 suspicious ones. Of the 60 drawn at random none is wrong, so the rate
+  among the unchecked test polygons is below about 5 % (95 %).
+- **A *drop* is not a confirmed RTS.** 276 of the 800 were rated *drop* (unusable label). Yili said on 2027-01-02 that some were dropped because they are no RTS, and the record does not tell which.
+  So they are neither `rts` nor `false` from here on: **unresolved**. The table counts them as not changed. They are 43, 72, 89 and 72 of its four rows, so without them the first
+  row is 0 of 176 (below about 1.7 %), and the last is 27 of 94 (29 %).
 - **Labels in use.** The label table of §3 to §6 holds the 35 changes of the per-polygon review and not the 5 of the tile review. Two of the five are test polygons: 34554
   (val regions) and 58417 (no split).
 - **`false` verdicts.** 23 of them lie on a slump known from the 2024 labels, against 1,700 `rts` (`cross_check.csv` of plan 2026-12-23). In 16 `false` polygons that a second person
@@ -335,28 +338,75 @@ apps record no change in the other direction.
 
   The order of the filters stays. The comparison "9 real RTS lost against 61" is more fragile: if the wrong labels were all among the polygons with the lowest `max_prob`, 5 % of them would
   bring 61 down to 17. The 9 stay, since Yili confirmed them.
+- **Without the unresolved ones.** 29 of the real polygons of the val regions and 8 of the 30 in the regions of no split are *drop*. Precision at 99 % kept, with 43411 left out as unsure:
+
+| the *drop* polygons are | real, val regions | `max_prob` | F1 | tile filter | regions of no split: real kept by the tile filter |
+|---|---:|---:|---:|---:|---:|
+| real | 929 | 50.5 % | 50.3 % | 61.8 % | 28 of 30 |
+| left out | 900 | 49.7 % | 49.5 % | 61.0 % | 21 of 22 |
+| false | 900 | 48.9 % | 48.7 % | 59.8 % | 21 of 22 |
+
+  So the result holds either way. (61.8 % is above the 60.8 % of §6.1 only because one real polygon fewer moves the threshold by a step.)
+- **The hard regions of §5.1 and §6.3 lose most of their evidence:** 5 of their 8 real RTS are *drop*, so 3 are confirmed. "8 of 8 kept" says next to nothing about equal treatment.
 - **Check by Yili.** 80 polygons (`gs://rts-arctic-us/runs/D1.0/tile_filter_eval/label_check/`): 60 drawn at random from the 835, which give the rate, and the 20 that F1 and the two
   embedding filters together find least like an RTS. The tile filter took no part in the choice, so the check does not favour it. The two kinds are mixed and not marked.
 
-### 7.3 Proposed training
+### 7.3 Proposed training (second version, 2027-01-02)
 
-**What is new.** The runs so far learned from the 2024 tiles of D1.0. This filter learns from the 2025 verdicts, on the tile it will see in use: 512 px centred on the polygon. It needs no outline, only
-"RTS or not", so a *drop* or *adjust* polygon can be used too.
+**What is new.** The runs so far learned from the 2024 tiles of D1.0. This filter learns from the 2025 verdicts, and from 2024 if that helps. It answers one question for one polygon: is it an RTS?
+It needs no outline, so an *adjust* polygon can be used too.
 
-- **Model.** EfficientNet-B5 encoder from ImageNet weights, max pooling, dropout, linear layer; RGB + NDVI with the statistics of M1.0. There is no decoder. It does not start from M1.0, which has seen these regions.
-- **Labels.** `rts` and `false` with every second-round change and Yili's check merged; `unsure` left out. Against the wrong labels that remain, the target of an `rts` is 0.95 and of a `false` 0. No region
-  is treated in a way of its own (`CLAUDE.md` Rule 6).
-- **Runs.** Five folds over the 26,671 polygons with a firm verdict outside the test region, with the folds and the 10 km buffer of `docs/embedding_postfilter.md` §4, so that every polygon is scored by a model that did not
-  train near it. A sixth run trains on the train regions only and is read on the polygons of §6. Ten epochs, fixed: no checkpoint is chosen on test polygons.
+**Model.** EfficientNet-B5 encoder from ImageNet weights, max pooling, dropout, linear layer; RGB + NDVI with the statistics of M1.0. There is no decoder. It does not start from M1.0, which has seen these regions.
+
+**Labels.** `rts` and `false` with every second-round change and Yili's check merged. `unsure` and the unresolved *drop* polygons (273 of the 12,411 `rts`) are left out of training and of the rule.
+Against the wrong labels that remain, the target of an `rts` is 0.95 and of a `false` 0. No region is treated in a way of its own (`CLAUDE.md` Rule 6).
+
+**The tile is not centred on the polygon** (Yili, 2027-01-02: centring gives a bias). Each time a tile is drawn, its centre moves by up to 128 px in x and in y at random, with the whole polygon kept at least 16 px inside; a polygon too large for that
+stays centred (243 have a side above 480 px). 2024 and 2025 use the same shift.
+
+**What nobody reviewed is 255** (Yili, 2027-01-02). The filter has one label for a tile and no label for each pixel, so 255 works through the pooling: the max pooling skips those cells. Skipped are
+
+- the ground outside the view that the reviewer saw, which is the wide crop of `review.crops.crop_bounds` (`data/mining.md` §5 has the same rule);
+- every other polygon of the map in the tile, whatever its verdict. Without this, 1.8 % of the `false` tiles hold a real RTS and another 27 % hold a polygon that is unsure, *drop* or unreviewed;
+- in a 2024 tile, its own 255 pixels, and the strip that the shift uncovers, because the staged tile has no pixels there.
+
+In a 2025 tile the image keeps its real pixels everywhere. Scoring uses the same rule, and never a verdict. The score is the mean logit of five fixed positions: the centre, and 64 px to each side.
+
+**2024 data.** The first version left 2024 out with no reason given. D1.0 has 1,513 positive tiles in the train regions and 98 in the val regions. All positives are used, with so many random negatives that the share of RTS is the same as in 2025, so that the
+year says nothing about the label. The other 2024 negatives are left out: they are mostly plain ground, and the filter never has to judge plain ground.
+
+- **In the test, 2024 tiles within 10 km of a test polygon are left out** (`exclude_2024_near_test: true`). The images of two years are nearly the same, so a filter that saw a place in 2024 may
+  know it by heart in 2025. Then a higher score would not say what it does at a new place. Yili finds that the gain of keeping them is larger than the harm and has not answered this point yet, so it is a switch, and the cost is the same either way.
+- **The final filter leaves nothing of this out** (below).
+
+**Runs**, eight epochs each, fixed: no checkpoint is chosen on test polygons.
+
+| run | trained on | read on |
+|---|---|---|
+| A | 2025, train regions | the polygons of §6 |
+| B | 2025 and 2024, train regions | the same |
+| C1 to C5 | the data of A or B; five folds of `docs/embedding_postfilter.md` §4 with its 10 km buffer | all 26,671 polygons with a firm verdict outside the test region, each by the run that did not train near it |
+| final, only after a pass; three seeds | all of it, test folds included | nothing: it is the filter to use |
+
+**Choice between A and B (fixed before training).** 2024 is used unless the AUROC of B on the polygons of §6 is more than 0.005 below that of A.
 
 **Rule (fixed before training).** The filter is F1 + the new tile score, with 99 % of the real polygons kept. It passes if all four hold:
 
-1. Over the 26,671 polygons its precision is at least 3 points above F1, with the 95 % interval above 0.
-2. Hard regions (about 140 real RTS): the share of real RTS kept is not below that of F1, which means that the 95 % interval of the difference is not wholly below 0. This is the check that the embeddings failed.
+1. On C1 to C5 its precision is at least 3 points above F1, with the 95 % interval above 0. It is also read without the polygons that chose between A and B.
+2. Hard regions: the share of real RTS kept is not below that of F1, which means that the 95 % interval of the difference is not wholly below 0. This is the check that the embeddings failed. Of the 139 real RTS there, 67 are confirmed, 69 are *drop* and 3
+   were never seen in round 2. Only confirmed ones count, so Yili is asked to look at the other 72 before the result is read. They are not needed for the training.
 3. Outside the Canadian Low Arctic tundra the AUROC over pairs from the same region is above that of F1, with the interval above 0.
-4. On the 2,050 polygons the sixth run is not below the tile filter of §6 (60.8 %, read again with the checked labels).
+4. On the 2,050 polygons of §6 the chosen one of A and B is not below the tile filter of §6, read with the same labels (61.0 % without the *drop* polygons).
 
 If 1 holds and 2 fails, the filter may only order the review queue. If 1 or 4 fails, the filter stays at §6 and this line stops. Reported and deciding nothing: the embeddings on the same folds, and the result with the labels as they were.
 
-**Cost.** One G4 Spot VM for about 5 to 9 hours (reading 26,671 tiles about 1 h; about 1.3 million training images at 46 to 90 a second, where 46 is the speed of the whole UNet++): 6 to 12 USD at 1.11 to 1.36 USD an hour, with a
-hard stop at 18 USD. The speed without the decoder is an estimate.
+**After a pass** the final filter trains on all 2025 verdicts and all 2024 positives. The 107 positive tiles of D1.0's test split stay out, because they are the frozen test of the whole chain. Whether it removes polygons from a map stays Yili's decision.
+
+**Cost**, on one G4 Spot VM at 1.11 to 1.36 USD an hour. The speed is an estimate: 46 images a second is that of the whole UNet++, and 90 is a guess without the decoder.
+
+| step | hours | USD |
+|---|---:|---:|
+| read the tiles with the margin for the shift, and score | about 2.5 | 3 |
+| runs A, B and C1 to C5 (about 1.4 million images) | 4 to 8.5 | 5 to 12 |
+| **test, together** | 7 to 11 | **8 to 15, hard stop at 18** |
+| final filter, three seeds, only after a pass | 2 to 4.5 | 3 to 6, hard stop at 6 |
