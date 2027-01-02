@@ -373,6 +373,11 @@ gcloud storage buckets add-iam-policy-binding gs://rts-arctic-usw1     --member=
         "projects/_/buckets/rts-arctic-usw1/objects/inference/2025q3_south/review/claims/")'
 ```
 
+**Each campaign needs its own grant.** The condition names one claims folder, so a campaign with a
+new state prefix starts without it, and once one of its claims is a week old `/api/next` fails for
+everyone. Repeat the binding with that campaign's `<prefix>/claims/`. Granted so far: `review/claims/`,
+`mining/D4.0/categorise/claims/` and, on 2026-12-29, `mining/D4.0/tile_review/claims/`.
+
 Uniform bucket-level access is on, so the condition applies; the blast radius is claim objects,
 which are reconstructible, and the bucket carries a 7-day soft-delete policy. Two guards stop it
 rotting again: `reclaim_if_stale` now catches only `NotFound` (the lost-the-race case) so a 403

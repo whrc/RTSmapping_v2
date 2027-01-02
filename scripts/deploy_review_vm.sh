@@ -37,7 +37,7 @@
 #
 # Usage: scripts/deploy_review_vm.sh
 #        MINING_PREFIX=inference/2025q3_south/mining/D4.0/tile_review MINING_UNIT=tile \
-#          MINING_VERDICTS=select,rework,drop "MINING_NAME=Tile review app" \
+#          MINING_VERDICTS=select,rework,drop MINING_NAME="Tile review app" \
 #          MINING_CROPS=inference/2025q3_south/internal/tile_review_crops scripts/deploy_review_vm.sh
 #        MINING_PREFIX=inference/2025q3_south/mining/D4.0/categorise scripts/deploy_review_vm.sh
 set -euo pipefail

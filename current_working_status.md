@@ -173,8 +173,14 @@ continues unchanged. A check with no training run (`docs/cgm.md` §8.5) then add
 score of each `cgm` run to the free baseline of the post-filter, on the 2,050 reviewed polygons of
 the val regions: with 99 % of the real polygons kept the precision rises by 5.5 and 8.4 points,
 where the score of a control run adds 0.2 to 1.9. By that check the design that keeps the gate
-value as a second output (`docs/cgm.md` §8.4) is worth a training run. Open: whether that run is
-made, which is the user's decision.
+value as a second output (`docs/cgm.md` §8.4) is worth a training run.
+
+That run was made as `tile_filter` (2026-12-30 to 2027-01-01, `docs/tile_filter.md`; draft PR #70). As
+a second output it makes the map worse, because the tile loss changes the shared encoder. As a model
+of its own that filters the polygons of M1.0's map, it passes its rule with two new seeds. Yili
+decided on 2027-01-01 not to run it over the whole 2025 South map for now, and asked for its worth, ceiling and weak points
+(`docs/tile_filter.md` §6): it beats a higher `max_prob` threshold clearly, but its gain over the free F1 filter is
+shown only in the Canadian Low Arctic tundra.
 
 **Compute after PDG — plan adopted 2026-11-19.** Runbook `computing/gpu_operations.md`; prices,
 quota and the cost model `computing/infrastructure.md` §3a/§5. Decisions (2026-11-18): no fixed

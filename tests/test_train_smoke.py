@@ -430,10 +430,11 @@ def test_train_smoke_resume_then_continue(synthetic_dataset, tmp_path, monkeypat
     )
 
 
-def test_train_smoke_with_cgm(synthetic_dataset, tmp_path, monkeypatch):
-    """`model.cgm` through train.main(): a frozen and two unfrozen epochs, then a resume.
+@pytest.mark.parametrize("head", ["cgm", "tile_filter"])
+def test_train_smoke_with_tile_head(head, synthetic_dataset, tmp_path, monkeypatch):
+    """`model.cgm` and `model.tile_filter` through train.main(): a frozen and two unfrozen epochs, then a resume.
 
-    `cgm` is off by default, so a break in its wiring inside train.py would stay unseen until
+    Both are off by default, so a break in its wiring inside train.py would stay unseen until
     the next GPU run. tests/test_cgm.py covers the parts; this covers main(): both tile losses
     are logged and finite, the deployment checkpoint loads the way the scoring loads it
     (scripts/calibrate.py), and the run resumes from its newest snapshot.
@@ -441,7 +442,7 @@ def test_train_smoke_with_cgm(synthetic_dataset, tmp_path, monkeypatch):
     mlruns = tmp_path / "mlruns"
     cfg = _build_smoke_cfg(synthetic_dataset["root"], mlruns)
     cfg["mlflow"]["tracking_uri"] = mlruns.as_uri()     # a valid file URI on Windows too
-    cfg["model"]["cgm"] = {"pooling": "max", "dropout": 0.2, "init_bias": 3.0,
+    cfg["model"][head] = {"pooling": "max", "dropout": 0.2, "init_bias": 3.0,
                            "loss_weight": 0.1, "min_pos_px": 5}
     cfg["lr_schedule"]["freeze_backbone_epochs"] = 1
     cfg["training"]["max_epochs"] = 3

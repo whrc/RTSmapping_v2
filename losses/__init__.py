@@ -7,7 +7,7 @@ NoData masking (training.md §4.4).
 Public API:
     FocalLoss, DiceLoss, TverskyLoss, CompoundLoss
     build_loss(cfg) -> nn.Module
-    tile_targets, tile_existence_loss (the `cgm` tile loss, docs/cgm.md)
+    tile_targets, tile_existence_loss (the tile loss of `cgm` and `tile_filter`, docs/cgm.md)
 """
 
 from __future__ import annotations

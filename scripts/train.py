@@ -57,6 +57,7 @@ from data.splits import (  # noqa: E402
 from data.transforms import build_eval_transforms, build_train_transforms  # noqa: E402
 from losses import build_loss, tile_existence_loss  # noqa: E402
 from models import build_model  # noqa: E402
+from models.segmentation import tile_head_cfg  # noqa: E402
 from training import (  # noqa: E402
     checkpoint as ckpt_mod,
     early_stopping as es_mod,
@@ -391,12 +392,12 @@ def _train_one_epoch(
     total_steps: int = 1,
     lr_history: list[tuple[int, float, float]] | None = None,
     ignore_index: int = 255,
-    cgm_cfg: dict | None = None,
+    tile_cfg: dict | None = None,
 ) -> dict[str, float]:
     """Run one training epoch. Returns per-epoch averages.
 
-    `cgm_cfg` (the config's `model.cgm` block, None = off) adds
-    `loss_weight` × the tile existence BCE on `model.last_tile_logit` (docs/cgm.md)
+    `tile_cfg` (the config's `model.cgm` or `model.tile_filter` block, None = off) adds
+    `loss_weight` × the tile existence BCE on `model.last_tile_logit` (docs/cgm.md, docs/tile_filter.md)
     and reports its epoch mean as `train_tile_loss`.
 
     `per_step_lr_setter`, if provided, is called as
@@ -437,10 +438,10 @@ def _train_one_epoch(
         with autocast_ctx:
             logits = model(images)
             loss = loss_fn(logits, labels)
-            if cgm_cfg is not None:
+            if tile_cfg is not None:
                 tile_loss = tile_existence_loss(
-                    model.last_tile_logit, labels, int(cgm_cfg.get("min_pos_px", 50)))
-                loss = loss + float(cgm_cfg.get("loss_weight", 0.1)) * tile_loss
+                    model.last_tile_logit, labels, int(tile_cfg.get("min_pos_px", 50)))
+                loss = loss + float(tile_cfg.get("loss_weight", 0.1)) * tile_loss
 
         if not torch.isfinite(loss):
             nan_count += 1
@@ -480,7 +481,7 @@ def _train_one_epoch(
         loss_val = float(loss.detach().cpu())
         running_loss += loss_val * bs
         running_n += bs
-        if cgm_cfg is not None:
+        if tile_cfg is not None:
             running_tile += float(tile_loss.detach().cpu()) * bs
 
         if lr_history is not None:
@@ -490,7 +491,7 @@ def _train_one_epoch(
     iou_den = tp_px + fp_px + fn_px
     train_iou = tp_px / iou_den if iou_den > 0 else 0.0
     out = {"train_loss": avg_loss, "train_iou": train_iou, "train_nan_steps": float(nan_count)}
-    if cgm_cfg is not None:
+    if tile_cfg is not None:
         out["train_tile_loss"] = running_tile / max(1, running_n)
     if precision.scaler is not None:
         out["scaler_scale"] = float(precision.scaler.get_scale())
@@ -509,8 +510,8 @@ def _validate(
 ) -> tuple[dict[str, float], metrics_mod.ValidationAccumulator, list[dict]]:
     """Run validation, returning (metrics, accumulator, preview_records).
 
-    With `model.cgm` set in cfg, also reports `val_tile_loss` (the unweighted tile
-    BCE); `val_loss` stays the dense loss, comparable with runs without the gate.
+    With `model.cgm` or `model.tile_filter` set in cfg, also reports `val_tile_loss` (the unweighted tile
+    BCE); `val_loss` stays the dense loss, comparable with runs without the tile head.
 
     preview_records is a list of {tile_id, image, label, prob} entries collected
     from the validation loop to be used by the prediction-preview figure. The
@@ -522,7 +523,7 @@ def _validate(
     total_loss = 0.0
     total_n = 0
     total_tile = 0.0
-    cgm_cfg = cfg["model"].get("cgm")
+    tile_cfg = tile_head_cfg(cfg["model"])
 
     autocast_ctx = (
         torch.amp.autocast(device_type=device.type, dtype=precision.autocast_dtype)
@@ -538,9 +539,9 @@ def _validate(
         with autocast_ctx:
             logits = model(images)
             loss = loss_fn(logits, labels)
-        if cgm_cfg is not None:
+        if tile_cfg is not None:
             tile_loss = tile_existence_loss(
-                model.last_tile_logit, labels, int(cgm_cfg.get("min_pos_px", 50)))
+                model.last_tile_logit, labels, int(tile_cfg.get("min_pos_px", 50)))
             total_tile += float(tile_loss.detach().cpu()) * images.size(0)
 
         # Cast logits to float32 for metric computation (BF16 probs cause tiny
@@ -564,7 +565,7 @@ def _validate(
 
     metrics = acc.compute()
     metrics["val_loss"] = total_loss / max(1, total_n)
-    if cgm_cfg is not None:
+    if tile_cfg is not None:
         metrics["val_tile_loss"] = total_tile / max(1, total_n)
     return metrics, acc, preview_records
 
@@ -912,7 +913,7 @@ def main() -> int:
                 total_steps=total_steps,
                 lr_history=lr_history,
                 ignore_index=int(cfg["data"]["label_ignore_index"]),
-                cgm_cfg=cfg["model"].get("cgm"),
+                tile_cfg=tile_head_cfg(cfg["model"]),
             )
             epoch_t = time.time() - epoch_t0
 

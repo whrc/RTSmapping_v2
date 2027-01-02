@@ -230,7 +230,11 @@ sign-flipped → rejected).
 | aug_trivialaugment_deploy_g4_seed43 | F | corrected | 0.9128 | done | seed-confirm |
 | aug_trivialaugment_deploy_g4_seed44 | F | corrected | 0.9102 | done | seed-confirm (3-seed mean 0.9121, σ=0.0017) |
 | cgm_max_seed42 | E | corrected | 0.8403 | done | `cgm` gate, max pooling: **FAILS the screen** (E1 FP objects 105 vs 94, E2 AUROC +0.018 < +0.026; PR-AUC −0.073 vs the G4 control at seed 42) |
-| cgm_avg_seed42 | E | corrected | 0.8039 | done | `cgm` gate, avg pooling: **FAILS the screen** (E1 FP objects 234 vs 94; E2 AUROC +0.042 meets its +0.026; PR-AUC −0.110 vs the G4 control at seed 42) |<!-- RUN-TABLE:END -->
+| cgm_avg_seed42 | E | corrected | 0.8039 | done | `cgm` gate, avg pooling: **FAILS the screen** (E1 FP objects 234 vs 94; E2 AUROC +0.042 meets its +0.026; PR-AUC −0.110 vs the G4 control at seed 42) |
+| tile_filter_max_seed42 | E | corrected | 0.8668 | done | tile score as a second output, max pooling: map **FAILS** rule A1; filter meets rule B |
+| tile_filter_avg_seed42 | E | corrected | 0.8644 | done | the same, avg pooling: map **FAILS** rule A1; filter does not meet rule B |
+| tile_filter_max_seed43 | E | corrected | 0.8939 | done | test of the filter as a model of its own: **PASSES** part 1 of its rule |
+| tile_filter_max_seed44 | E | corrected | 0.8685 | done | the same: **PASSES** part 1 of its rule |<!-- RUN-TABLE:END -->
 
 ---
 
@@ -622,6 +626,13 @@ The polygon score of each `cgm` run is added to the free baseline F1 of the embe
 the two parts of the rule, also by a second method with other folds. So the design that keeps the gate
 value as a second output is worth a training run by that check; the check starts none. Not shown: equal
 treatment (the hard val regions hold 8 real RTS), other seeds, and the gate value alone.
+
+**E — `tile_filter`, a tile-wise filter (2026-12-30 to 2027-01-01: NOT AS A SECOND OUTPUT; PASSES AS A MODEL OF
+ITS OWN, proposed, not adopted).** The tile score no longer gates the map; it filters the polygons afterwards.
+As a second output of the segmenter it makes the map worse. The cause is the gradient of the tile loss in the shared
+encoder: without it the map is as good as the control's. So the design is two models: M1.0 draws the map and a
+`tile_filter` model scores one tile for each polygon. Rule, fixed before seeds 43 and 44, and numbers:
+[tile_filter.md](tile_filter.md) §5.
 
 **F — Augmentation.** Not a plateau-breaker, but two cheap wins lock in: **drop RandomScale** (+0.016,
 3/3 seeds) and replace the hand-tuned color stack with **TrivialAugment** (3-seed mean 0.9218, 3/3 >

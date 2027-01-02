@@ -93,7 +93,11 @@ dense output. Design, evidence and adoption criteria: [docs/cgm.md](../docs/cgm.
   stays the dense loss only.
 - **Scope.** `architecture: unetplusplus` with `fusion: early` or `stem_init`; other combinations raise.
 
-To switch it on, add this block to any training config (absent = off; the model is then unchanged):
+**`model.tile_filter`, the same head as a second output** ([docs/tile_filter.md](../docs/tile_filter.md)). The keys are the
+same without `init_bias`. The output stays the dense logits, only the tile loss trains `z`, and a
+filter on the polygons reads `z` after the map is drawn. `cgm` and `tile_filter` cannot be set together.
+
+To switch `cgm` on, add this block to any training config (absent = off; the model is then unchanged):
 
 ```yaml
 model:

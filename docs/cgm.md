@@ -191,6 +191,9 @@ rebuilds the gate.
 would be 10× the dense term and could pull the shared encoder toward tile classification. λ = 0.1 keeps the
 two the same size. The dense loss also trains `z` through the gate, so the BCE does not need to be large.
 This is a judgement, not a measurement: if the screen passes, a λ ∈ {0.03, 0.3} check is cheap.
+**Measured since (2026-12-31, on `tile_filter`, which has the same tile loss):** the dense loss is only about 0.002
+from epoch 14 on, and at λ = 0.1 the tile loss gives the encoder the larger gradient by far
+([tile_filter.md](tile_filter.md) §4.1).
 
 **Facts found while building.** At the same seed the `cgm` model's encoder init equals the plain model's,
 but smp draws the head's init before the decoder's, so the decoder init differs like a seed change. The
@@ -941,7 +944,8 @@ user's decision, and no such run is part of this wave. Two designs fit what the 
    polygons, as in the table above, at a strength that is chosen after training. This changes the
    design of §5.
 
-§8.5 checks design 2 on the scores of this test, with no training run.
+§8.5 checks design 2 on the scores of this test, with no training run. Design 2 is now built under
+its own name, `tile_filter`: [tile_filter.md](tile_filter.md).
 
 ### 8.5 Check: the `cgm` score in a filter on the map's polygons (2026-12-29; the rule was committed before the check ran)
 

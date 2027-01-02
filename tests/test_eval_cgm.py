@@ -174,8 +174,9 @@ def test_gate_summary_counts_low_gates_by_tile_kind():
                                                                  "quantiles": {}}
 
 
-@pytest.mark.parametrize("with_cgm", [True, False])
-def test_gate_pass_reads_the_output_with_and_without_the_gate(with_cgm):
+@pytest.mark.parametrize("head", ["cgm", "tile_filter", None])
+def test_gate_pass_reads_the_output_with_and_without_the_gate(head):
+    with_cgm = head == "cgm"
     torch = pytest.importorskip("torch")
     from models import build_model
     from training.metrics import ValidationAccumulator
@@ -185,14 +186,14 @@ def test_gate_pass_reads_the_output_with_and_without_the_gate(with_cgm):
                      "output_bias_prior": 0.005},
            "data": {"label_ignore_index": 255}, "metrics": {"pr_auc_ratios": [5, 10, 20]},
            "training": {"precision": "fp32"}}
-    if with_cgm:
-        cfg["model"]["cgm"] = {"pooling": "max", "dropout": 0.2, "init_bias": 3.0, "loss_weight": 0.1,
+    if head:
+        cfg["model"][head] = {"pooling": "max", "dropout": 0.2, "init_bias": 3.0, "loss_weight": 0.1,
                                "min_pos_px": 50}
     torch.manual_seed(0)
     model = build_model(cfg).eval()
-    if with_cgm:  # the head starts at weight 0, which gives every tile the same gate value
-        head = [m for m in model.base.classification_head.modules() if isinstance(m, torch.nn.Linear)][-1]
-        torch.nn.init.normal_(head.weight, std=1.0)
+    if head:  # the `cgm` head starts at weight 0, which gives every tile the same gate value
+        linear = [m for m in model.base.classification_head.modules() if isinstance(m, torch.nn.Linear)][-1]
+        torch.nn.init.normal_(linear.weight, std=1.0)
     g = torch.Generator().manual_seed(0)
     loader = []
     for b in range(2):
@@ -217,7 +218,12 @@ def test_gate_pass_reads_the_output_with_and_without_the_gate(with_cgm):
 
     assert metrics["output"] == pytest.approx(reference(lambda b: model(b["image"])), nan_ok=True)
     if not with_cgm:
-        assert set(metrics) == {"output"} and len(tiles) == 0
+        assert set(metrics) == {"output"} and len(tiles) == (8 if head else 0)
+        if head:                                           # `tile_filter`: the tile score next to the output
+            with torch.no_grad():
+                z = torch.cat([model.base(batch["image"])[1] for batch in loader]).reshape(-1)
+            assert tiles["n_pos_px"].tolist() == [400, 9, 0, 0] * 2
+            assert tiles["gate"].to_numpy() == pytest.approx(torch.sigmoid(z).numpy())
         return
     assert set(metrics) == {"output", "before_gate", "gate_open_on_positive_tiles"}
     assert metrics["before_gate"] == pytest.approx(reference(lambda b: model.base(b["image"])[0]), nan_ok=True)

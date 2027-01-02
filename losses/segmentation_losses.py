@@ -219,7 +219,7 @@ def build_loss(cfg: dict) -> nn.Module:
 
 
 def tile_targets(label: torch.Tensor, min_pos_px: int = 50) -> tuple[torch.Tensor, torch.Tensor]:
-    """Tile-level existence labels for the `cgm` gate, derived from the pixel mask.
+    """Tile-level existence labels for the tile head of `cgm` and `tile_filter`, derived from the pixel mask.
 
     A tile with ≥ `min_pos_px` RTS pixels is positive (1), a tile with none is
     negative (0), and a tile with 1..min_pos_px-1 is dropped (the artifact floor).
